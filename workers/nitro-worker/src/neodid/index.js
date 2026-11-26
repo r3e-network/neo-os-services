@@ -139,7 +139,7 @@ function allowUnverifiedProviderUid() {
   return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
 }
 
-// Lanes that mint account-control tickets (social recovery, zklogin AA actions)
+// Lanes that mint account-control tickets (social recovery, zklogin SA actions)
 // MUST bind to a provider_uid the enclave actually verified — otherwise a caller
 // can forge a ticket against an arbitrary uid and seize/act on another user's
 // account. These lanes therefore DEFAULT-DENY any provider that does not derive
@@ -429,7 +429,7 @@ function buildRecoveryDigestBytes(ticket) {
       Buffer.concat([
         NEODID_RECOVERY_DOMAIN,
         encodeLengthPrefixedAscii(ticket.network),
-        Buffer.from(ticket.aa_contract.replace(/^0x/i, ''), 'hex'),
+        Buffer.from(ticket.sa_contract.replace(/^0x/i, ''), 'hex'),
         encodeHash160OrZero(ticket.verifier_contract),
         encodeHash160OrZero(ticket.account_address),
         encodeLengthPrefixedAscii(ticket.account_id),
@@ -506,15 +506,15 @@ function resolveUint256Text(value, fieldName) {
   return text;
 }
 
-function resolveRecoveryActionId(payload, network, aaContract, accountId, newOwner, recoveryNonce) {
+function resolveRecoveryActionId(payload, network, saContract, accountId, newOwner, recoveryNonce) {
   const explicit = trimString(
     payload.action_id || payload.recovery_action_id || payload.recovery_id || payload.intent || ''
   );
   if (explicit) return resolveRequiredText(explicit, 'action_id');
   const digest = sha256Hex(
-    ['aa_recovery', network, aaContract, accountId, newOwner, recoveryNonce].join('\u001f')
+    ['sa_recovery', network, saContract, accountId, newOwner, recoveryNonce].join('\u001f')
   );
-  return resolveRequiredText(`aa_recovery:${digest}`, 'action_id');
+  return resolveRequiredText(`sa_recovery:${digest}`, 'action_id');
 }
 
 function resolveZkLoginActionId(
@@ -702,11 +702,11 @@ export async function handleNeoDidRecoveryTicket(payload = {}) {
     resolvedPayload.network || resolvedPayload.target_chain || 'neo_n3',
     'network'
   );
-  const aaContract = resolveHash160(
-    resolvedPayload.aa_contract ||
+  const saContract = resolveHash160(
+    resolvedPayload.sa_contract ||
       resolvedPayload.account_contract ||
       resolvedPayload.wallet_contract,
-    'aa_contract'
+    'sa_contract'
   );
   const verifierContract = resolveOptionalHash160(
     resolvedPayload.verifier_contract || resolvedPayload.recovery_verifier_contract,
@@ -736,7 +736,7 @@ export async function handleNeoDidRecoveryTicket(payload = {}) {
   const actionId = resolveRecoveryActionId(
     resolvedPayload,
     network,
-    aaContract,
+    saContract,
     accountId,
     newOwner,
     recoveryNonce
@@ -745,7 +745,7 @@ export async function handleNeoDidRecoveryTicket(payload = {}) {
 
   const ticket = {
     network,
-    aa_contract: aaContract,
+    sa_contract: saContract,
     verifier_contract: verifierContract,
     account_address: accountAddress,
     account_id: accountId,
@@ -760,7 +760,7 @@ export async function handleNeoDidRecoveryTicket(payload = {}) {
   const signer = await signDigestBytes(digestBytes, resolvedPayload);
   const result = {
     network: ticket.network,
-    aa_contract: ticket.aa_contract,
+    sa_contract: ticket.sa_contract,
     verifier_contract: ticket.verifier_contract,
     account_address: ticket.account_address,
     account_id: ticket.account_id,

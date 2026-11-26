@@ -76,7 +76,7 @@ const RECOVERY_PAYLOAD = {
   provider: 'twitter',
   provider_uid: 'runtime-recovery-user',
   network: 'neo_n3',
-  aa_contract: hash160('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
+  sa_contract: hash160('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
   verifier_contract: hash160('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
   account_address: hash160('cccccccccccccccccccccccccccccccccccccccc'),
   account_id: 'runtime-account-1',
@@ -719,7 +719,7 @@ export const RUNTIME_SERVICE_MATRIX = [
       };
     },
     requiredFields: ['mode', 'approved', 'verification'],
-    description: 'AA paymaster authorization policy.',
+    description: 'SA paymaster authorization policy.',
   }),
   baseProbe({
     id: 'chain:sign-payload',

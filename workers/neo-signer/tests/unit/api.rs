@@ -1578,7 +1578,7 @@ async fn the_boundary_reply_carries_the_services_own_advice() {
 async fn a_body_over_the_ceiling_is_refused_before_it_is_buffered() {
     let api = Api::open().await.expect("vault");
     let text =
-        json!({"key_id": api.key_id.clone(), "unsigned_hex": "aa".repeat(4_096)}).to_string();
+        json!({"key_id": api.key_id.clone(), "unsigned_hex": "sa".repeat(4_096)}).to_string();
     let length = text.len();
     let request = Request::builder()
         .method(Method::POST)
@@ -1602,7 +1602,7 @@ async fn a_body_over_the_ceiling_is_refused_before_it_is_buffered() {
         .sign(
             Some(&api.signer.clone()),
             &api.key_id.clone(),
-            &"aa".repeat(4_096),
+            &"sa".repeat(4_096),
         )
         .await;
     assert_ne!(default_route.code(), "signer-request-too-large");

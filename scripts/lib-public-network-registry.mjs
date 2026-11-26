@@ -35,14 +35,14 @@ function resolveSupplementalHashes(network, oracleRoot) {
       path.join(oracleRoot, 'examples', 'deployments', 'mainnet.json')
     );
     return {
-      aaSessionKeyVerifier:
+      saSessionKeyVerifier:
         trimString(
           deployment?.neo_n3?.aa_subdomains?.['sessionkey.smartwallet.neo']?.contract_hash
         ) || trimString(deployment?.neo_n3?.aa_subdomains?.sessionkey?.contract_hash),
-      aaAddressMarket:
+      saAddressMarket:
         trimString(deployment?.neo_n3?.aa_address_market_hash) ||
         trimString(deployment?.neo_n3?.aa_subdomains?.['market.smartwallet.neo']?.contract_hash),
-      aaPaymaster:
+      saPaymaster:
         trimString(deployment?.neo_n3?.aa_paymaster_hash) ||
         trimString(deployment?.neo_n3?.aa_subdomains?.['paymaster.smartwallet.neo']?.contract_hash),
     };
@@ -52,27 +52,27 @@ function resolveSupplementalHashes(network, oracleRoot) {
     path.join(oracleRoot, 'examples', 'deployments', 'testnet-cross-stack-validation.latest.json')
   );
   return {
-    aaSessionKeyVerifier: trimString(validation?.shared_testnet_contracts?.aa_session_key_verifier),
-    aaAddressMarket: trimString(validation?.shared_testnet_contracts?.aa_address_market),
-    aaPaymaster: trimString(validation?.shared_testnet_contracts?.aa_paymaster),
+    saSessionKeyVerifier: trimString(validation?.shared_testnet_contracts?.aa_session_key_verifier),
+    saAddressMarket: trimString(validation?.shared_testnet_contracts?.aa_address_market),
+    saPaymaster: trimString(validation?.shared_testnet_contracts?.aa_paymaster),
   };
 }
 
 function buildContracts(network, rawRegistry, supplementalHashes) {
   const contracts = rawRegistry?.neo_n3?.contracts || {};
-  const aaVerifiers = rawRegistry?.neo_n3?.aa_verifiers || {};
+  const saVerifiers = rawRegistry?.neo_n3?.sa_verifiers || {};
 
   return compactObject({
-    aaCore: trimString(contracts.abstract_account),
-    aaWeb3AuthVerifier: trimString(aaVerifiers.web3auth),
-    aaSessionKeyVerifier:
-      trimString(aaVerifiers.session_key) ||
-      trimString(aaVerifiers.sessionkey) ||
-      trimString(supplementalHashes.aaSessionKeyVerifier),
-    aaSocialRecoveryVerifier: trimString(aaVerifiers.social_recovery),
-    aaAddressMarket:
-      trimString(contracts.aa_address_market) || trimString(supplementalHashes.aaAddressMarket),
-    aaPaymaster: trimString(contracts.aa_paymaster) || trimString(supplementalHashes.aaPaymaster),
+    saCore: trimString(contracts.smart_account),
+    saWeb3AuthVerifier: trimString(saVerifiers.web3auth),
+    saSessionKeyVerifier:
+      trimString(saVerifiers.session_key) ||
+      trimString(saVerifiers.sessionkey) ||
+      trimString(supplementalHashes.saSessionKeyVerifier),
+    saSocialRecoveryVerifier: trimString(saVerifiers.social_recovery),
+    saAddressMarket:
+      trimString(contracts.sa_address_market) || trimString(supplementalHashes.saAddressMarket),
+    saPaymaster: trimString(contracts.sa_paymaster) || trimString(supplementalHashes.saPaymaster),
     morpheusOracle: trimString(contracts.morpheus_oracle),
     oracleCallbackConsumer: trimString(contracts.oracle_callback_consumer),
     morpheusDatafeed: trimString(contracts.morpheus_datafeed),
@@ -82,17 +82,17 @@ function buildContracts(network, rawRegistry, supplementalHashes) {
 
 function buildDomains(rawRegistry) {
   const domains = rawRegistry?.neo_n3?.domains || {};
-  const aaSubdomains = rawRegistry?.neo_n3?.aa_subdomains || {};
+  const saSubdomains = rawRegistry?.neo_n3?.sa_subdomains || {};
 
   return compactObject({
-    aa: trimString(domains.morpheus_aa),
-    aaAlias: trimString(domains.morpheus_aa_alias),
-    aaCore: trimString(aaSubdomains.core),
-    aaWeb3AuthVerifier: trimString(aaSubdomains.web3auth),
-    aaSessionKeyVerifier: trimString(aaSubdomains.session),
-    aaSocialRecoveryVerifier: trimString(aaSubdomains.recovery),
-    aaAddressMarket: trimString(aaSubdomains.market),
-    aaPaymaster: trimString(aaSubdomains.paymaster),
+    sa: trimString(domains.morpheus_sa),
+    saAlias: trimString(domains.morpheus_sa_alias),
+    saCore: trimString(saSubdomains.core),
+    saWeb3AuthVerifier: trimString(saSubdomains.web3auth),
+    saSessionKeyVerifier: trimString(saSubdomains.session),
+    saSocialRecoveryVerifier: trimString(saSubdomains.recovery),
+    saAddressMarket: trimString(saSubdomains.market),
+    saPaymaster: trimString(saSubdomains.paymaster),
     oracle: trimString(domains.morpheus_oracle),
     callbackConsumer: trimString(domains.morpheus_callback_consumer),
     datafeed: trimString(domains.morpheus_datafeed),

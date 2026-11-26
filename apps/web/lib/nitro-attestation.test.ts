@@ -926,7 +926,7 @@ describe('CBOR decoder — indefinite-length (real AWS NSM docs use it)', () => 
   });
 
   it('decodes the NSM doc shape: indefinite pcrs map of byte strings', () => {
-    // { 0: h'AA…(48)', 1: h'BB…(48)' } as an indefinite map of definite bstrs
+    // { 0: h'SA…(48)', 1: h'BB…(48)' } as an indefinite map of definite bstrs
     const pcr0 = Buffer.alloc(48, 0xaa);
     const pcr1 = Buffer.alloc(48, 0xbb);
     const buf = Buffer.concat([

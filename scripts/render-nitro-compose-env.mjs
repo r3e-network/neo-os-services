@@ -386,7 +386,7 @@ const runtimeConfig = {
   MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS: get('MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS'),
   MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS: mergeCsvList(
     get('MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS'),
-    [trimString(registry.neo_n3?.contracts?.abstract_account || '')]
+    [trimString(registry.neo_n3?.contracts?.smart_account || '')]
   ),
   MORPHEUS_PAYMASTER_TESTNET_ALLOW_USEROP_TARGETS: get(
     'MORPHEUS_PAYMASTER_TESTNET_ALLOW_USEROP_TARGETS'

@@ -569,7 +569,7 @@ function buildBusinessResult(requestType, workerBody) {
     'symbol',
     'action_id',
     'action_nullifier',
-    'aa_contract',
+    'sa_contract',
     'verifier_contract',
     'account_id',
     'account_address',

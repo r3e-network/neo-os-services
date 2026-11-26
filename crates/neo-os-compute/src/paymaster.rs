@@ -1,6 +1,6 @@
 //! Pure slice of `workers/nitro-worker/src/paymaster/index.js`: the gas
 //! sponsorship authorization verdict — env policy resolution, the allow/block
-//! list chain, the on-chain AA hook read (`getHook` → `getHooks` →
+//! list chain, the on-chain SA hook read (`getHook` → `getHooks` →
 //! `isWhitelisted` over JSON-RPC `invokefunction`), and the approval digest.
 //!
 //! Not ported here (Phase 6 wiring): `buildSignedResultEnvelope` /
@@ -50,7 +50,7 @@ pub struct PaymasterPolicy {
     pub allow_accounts: Vec<String>,
     pub block_accounts: Vec<String>,
     pub allow_dapps: Vec<String>,
-    pub aa_core_hash: String,
+    pub sa_core_hash: String,
     pub whitelist_hook_hash: String,
     pub multi_hook_hash: String,
     pub neo_rpc_url: String,
@@ -145,11 +145,11 @@ pub fn resolve_paymaster_policy(network: &str, env: EnvReader<'_>) -> PaymasterP
             .collect()
     };
 
-    let aa_core_raw = env_value("AA_CORE_HASH");
-    let aa_core_hash = if aa_core_raw.is_empty() {
+    let sa_core_raw = env_value("AA_CORE_HASH");
+    let sa_core_hash = if sa_core_raw.is_empty() {
         env_for_network(network, &["AA_CORE_HASH"], env)
     } else {
-        aa_core_raw
+        sa_core_raw
     };
 
     let neo_rpc_raw = env_value("NEO_RPC_URL");
@@ -176,7 +176,7 @@ pub fn resolve_paymaster_policy(network: &str, env: EnvReader<'_>) -> PaymasterP
         allow_accounts: list("ALLOW_ACCOUNTS"),
         block_accounts: list("BLOCK_ACCOUNTS"),
         allow_dapps: list("ALLOW_DAPPS"),
-        aa_core_hash: normalize_hex_hash(Some(&Json::String(aa_core_hash))),
+        sa_core_hash: normalize_hex_hash(Some(&Json::String(sa_core_hash))),
         whitelist_hook_hash: normalize_hex_hash(Some(&Json::String(env_value(
             "WHITELIST_HOOK_HASH",
         )))),
@@ -374,30 +374,30 @@ fn stack_first(result: &Json) -> Json {
         .unwrap_or(Json::Null)
 }
 
-/// `evaluateOnChainAAPolicy` — walks `getHook` on the AA core, optionally
+/// `evaluateOnChainSAPolicy` — walks `getHook` on the SA core, optionally
 /// `getHooks` through the multi-hook, then `isWhitelisted` on the active
 /// whitelist hook. RPC throws propagate (JS awaits without try/catch).
-fn evaluate_on_chain_aa_policy(
+fn evaluate_on_chain_sa_policy(
     policy: &PaymasterPolicy,
     normalized: &NormalizedVerdict,
     http: HttpTransport<'_>,
 ) -> Result<Json, String> {
     if policy.neo_rpc_url.is_empty()
-        || policy.aa_core_hash.is_empty()
+        || policy.sa_core_hash.is_empty()
         || normalized.account_id.is_empty()
         || normalized.userop_target_contract.is_empty()
     {
         return Ok(json!({
             "checked": false,
             "approved": null,
-            "reason": "aa on-chain policy not configured",
+            "reason": "sa on-chain policy not configured",
         }));
     }
 
     let hook_result = invoke_neo_read(
         http,
         &policy.neo_rpc_url,
-        &policy.aa_core_hash,
+        &policy.sa_core_hash,
         "getHook",
         &[hash160_arg(&normalized.account_id)],
     )?;
@@ -406,7 +406,7 @@ fn evaluate_on_chain_aa_policy(
         return Ok(json!({
             "checked": false,
             "approved": null,
-            "reason": "aa account has no hook configured",
+            "reason": "sa account has no hook configured",
         }));
     }
 
@@ -444,7 +444,7 @@ fn evaluate_on_chain_aa_policy(
         return Ok(json!({
             "checked": false,
             "approved": null,
-            "reason": "aa whitelist hook not active for account",
+            "reason": "sa whitelist hook not active for account",
         }));
     }
 
@@ -469,14 +469,14 @@ fn evaluate_on_chain_aa_policy(
         "reason": if approved {
             ""
         } else {
-            "userop_target_contract is not allowlisted by AA hook"
+            "userop_target_contract is not allowlisted by SA hook"
         },
         "hook": whitelist_hook,
     }))
 }
 
 /// `evaluatePaymasterAuthorization(payload)` — the validation chain, then the
-/// on-chain AA read, then the approval. `Err` models the JS throws
+/// on-chain SA read, then the approval. `Err` models the JS throws
 /// (`normalizeTargetChain`, RPC failures) that reach the handler's catch.
 pub fn evaluate_paymaster_authorization(
     env: EnvReader<'_>,
@@ -566,10 +566,10 @@ pub fn evaluate_paymaster_authorization(
         return Ok(denied("method is not allowlisted"));
     }
 
-    let onchain_policy = evaluate_on_chain_aa_policy(&policy, &normalized, http)?;
+    let onchain_policy = evaluate_on_chain_sa_policy(&policy, &normalized, http)?;
     let checked = js_truthy(onchain_policy.get("checked").unwrap_or(&Json::Null));
     let approved = js_truthy(onchain_policy.get("approved").unwrap_or(&Json::Null));
-    let requires_on_chain_policy = !policy.aa_core_hash.is_empty()
+    let requires_on_chain_policy = !policy.sa_core_hash.is_empty()
         || !policy.whitelist_hook_hash.is_empty()
         || !policy.multi_hook_hash.is_empty()
         || !normalized.userop_target_contract.is_empty();
@@ -579,10 +579,10 @@ pub fn evaluate_paymaster_authorization(
             .map(js_trim_string_noop)
             .filter(|reason| !reason.is_empty());
         let reason = if checked {
-            onchain_reason.unwrap_or_else(|| "AA hook policy denied sponsorship".to_string())
+            onchain_reason.unwrap_or_else(|| "SA hook policy denied sponsorship".to_string())
         } else {
             format!(
-                "required AA hook policy was not checked: {}",
+                "required SA hook policy was not checked: {}",
                 onchain_reason.unwrap_or_else(|| "missing context".to_string())
             )
         };
@@ -602,7 +602,7 @@ pub fn evaluate_paymaster_authorization(
     let approval_digest = sha256_hex(stable_stringify(&digest_input).as_bytes());
     let onchain_summary = if checked {
         json!({
-            "source": "aa_hook",
+            "source": "sa_hook",
             "hook": onchain_policy
                 .get("hook")
                 .filter(|hook| js_truthy(hook))
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(policy.block_accounts, vec!["0xbad"]);
         assert_eq!(policy.ttl_ms, 300_000);
         assert_eq!(policy.whitelist_hook_hash, format!("0x{}", "ab".repeat(20)));
-        assert_eq!(policy.aa_core_hash, "");
+        assert_eq!(policy.sa_core_hash, "");
     }
 
     #[test]
@@ -747,10 +747,10 @@ mod tests {
         assert_eq!(policy.neo_rpc_url, "");
         assert_eq!(policy.ttl_ms, 15 * 60_000);
 
-        // AA core hash falls back through envForNetwork: scoped name first.
+        // SA core hash falls back through envForNetwork: scoped name first.
         let env = env_from(&[("AA_CORE_HASH_TESTNET", &"cd".repeat(20))]);
         let policy = resolve_paymaster_policy("testnet", &env);
-        assert_eq!(policy.aa_core_hash, format!("0x{}", "cd".repeat(20)));
+        assert_eq!(policy.sa_core_hash, format!("0x{}", "cd".repeat(20)));
     }
 
     #[test]
@@ -1139,7 +1139,7 @@ mod tests {
         format!("0x{}", "cd".repeat(20))
     }
 
-    fn aa_env() -> impl Fn(&str) -> Option<String> {
+    fn sa_env() -> impl Fn(&str) -> Option<String> {
         env_from(&[
             ("MORPHEUS_PAYMASTER_TESTNET_ENABLED", "true"),
             ("MORPHEUS_PAYMASTER_TESTNET_NEO_RPC_URL", "http://rpc.test"),
@@ -1175,7 +1175,7 @@ mod tests {
             ),
         ]));
         let evaluation = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1183,7 +1183,7 @@ mod tests {
         )
         .expect("evaluates");
         let value = verdict(evaluation);
-        assert_eq!(value["onchain_policy"]["source"], "aa_hook");
+        assert_eq!(value["onchain_policy"]["source"], "sa_hook");
         assert_eq!(value["onchain_policy"]["hook"], whitelist_hash());
         assert_eq!(value["approved"], true);
     }
@@ -1201,7 +1201,7 @@ mod tests {
             ),
         ]));
         let evaluation = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(value["approved"], false);
         assert_eq!(
             value["reason"],
-            "userop_target_contract is not allowlisted by AA hook"
+            "userop_target_contract is not allowlisted by SA hook"
         );
     }
 
@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn onchain_gaps_deny_with_the_contextual_reason() {
-        // AA hashes set but no RPC URL: the hook policy was required, not checked.
+        // SA hashes set but no RPC URL: the hook policy was required, not checked.
         let env = env_from(&[
             ("MORPHEUS_PAYMASTER_TESTNET_ENABLED", "true"),
             ("MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH", &"11".repeat(20)),
@@ -1278,7 +1278,7 @@ mod tests {
         .expect("evaluates");
         assert_eq!(
             verdict(evaluation)["reason"],
-            "required AA hook policy was not checked: aa on-chain policy not configured"
+            "required SA hook policy was not checked: sa on-chain policy not configured"
         );
 
         // RPC answers but the account hook is unknown.
@@ -1287,7 +1287,7 @@ mod tests {
             hook_reply(&"99".repeat(20)),
         )]));
         let evaluation = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1296,7 +1296,7 @@ mod tests {
         .expect("evaluates");
         assert_eq!(
             verdict(evaluation)["reason"],
-            "required AA hook policy was not checked: aa whitelist hook not active for account"
+            "required SA hook policy was not checked: sa whitelist hook not active for account"
         );
 
         // getHook returns a non-hash stack item.
@@ -1305,7 +1305,7 @@ mod tests {
             json!({ "result": { "stack": [ { "type": "Integer", "value": "0" } ] } }),
         )]));
         let evaluation = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1314,7 +1314,7 @@ mod tests {
         .expect("evaluates");
         assert_eq!(
             verdict(evaluation)["reason"],
-            "required AA hook policy was not checked: aa account has no hook configured"
+            "required SA hook policy was not checked: sa account has no hook configured"
         );
     }
 
@@ -1326,7 +1326,7 @@ mod tests {
             json!({ "error": { "message": "boom" }, "result": null }),
         )]));
         let error = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1341,7 +1341,7 @@ mod tests {
             json!({ "error": { "code": -100 }, "result": null }),
         )]));
         let error = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &transport,
             NOW_MS,
@@ -1359,7 +1359,7 @@ mod tests {
             })
         };
         let error = evaluate_paymaster_authorization(
-            &aa_env(),
+            &sa_env(),
             &uop_payload(),
             &broken,
             NOW_MS,

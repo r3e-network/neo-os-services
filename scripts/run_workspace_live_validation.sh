@@ -22,18 +22,18 @@ resolve_sibling_repo_root() {
   printf "%s\n" "$canonical_root"
 }
 
-AA_ROOT="${AA_ROOT:-$(resolve_sibling_repo_root neo-abstract-account)}"
+SA_ROOT="${SA_ROOT:-$(resolve_sibling_repo_root neo-smart-account)}"
 PLATFORM_ROOT="${PLATFORM_ROOT:-${MINIAPPS_ROOT:-$(resolve_sibling_repo_root neo-os-web)}}"
 
 run_services=1
-run_aa=1
+run_sa=1
 run_platform=1
 
 verify_runtime_catalog_contract() {
   local runtime_catalog_file="$1"
   local checked_catalog="$SERVICES_ROOT/apps/web/public/morpheus-runtime-catalog.json"
   local platform_catalog="$PLATFORM_ROOT/node_modules/@r3e-network/neo-miniapp-shared/constants/generated-morpheus-runtime-catalog.ts"
-  local aa_catalog="$AA_ROOT/frontend/src/config/generatedMorpheusRuntimeCatalog.js"
+  local sa_catalog="$SA_ROOT/frontend/src/config/generatedMorpheusRuntimeCatalog.js"
 
   echo ""
   echo "=== Runtime Catalog Contract Validation ==="
@@ -52,7 +52,7 @@ verify_runtime_catalog_contract() {
     workflow_ids+=("$workflow_id")
   done < <(jq -r '.workflows[].id' "$runtime_catalog_file")
 
-  for consumer_catalog in "$platform_catalog" "$aa_catalog"; do
+  for consumer_catalog in "$platform_catalog" "$sa_catalog"; do
     if [[ ! -s "$consumer_catalog" ]]; then
       echo "Missing runtime catalog consumer artifact: $consumer_catalog" >&2
       exit 1
@@ -74,11 +74,11 @@ verify_runtime_catalog_contract() {
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/run_workspace_live_validation.sh [--services-only|--aa-only|--platform-only]
+Usage: scripts/run_workspace_live_validation.sh [--services-only|--sa-only|--platform-only]
 
 Runs live testnet validation across the NeoOS workspace:
 - neo-os-services
-- neo-abstract-account
+- neo-smart-account
 - neo-os-web
 
 Compatibility aliases: --oracle-only, --miniapps-only, MINIAPPS_ROOT.
@@ -102,19 +102,19 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --services-only|--oracle-only)
       run_services=1
-      run_aa=0
+      run_sa=0
       run_platform=0
       shift
       ;;
-    --aa-only)
+    --sa-only)
       run_services=0
-      run_aa=1
+      run_sa=1
       run_platform=0
       shift
       ;;
     --platform-only|--miniapps-only)
       run_services=0
-      run_aa=0
+      run_sa=0
       run_platform=1
       shift
       ;;
@@ -186,15 +186,15 @@ if [[ $run_services -eq 1 ]]; then
   fi
 fi
 
-if [[ $run_aa -eq 1 ]]; then
+if [[ $run_sa -eq 1 ]]; then
   if [[ $run_platform -eq 1 ]]; then
     echo ""
-    echo "=== AA Live Validation ==="
-    echo "[aa-live] skipped because the NeoOS web platform direct validation already covers the AA paymaster relay path." >&2
+    echo "=== SA Live Validation ==="
+    echo "[sa-live] skipped because the NeoOS web platform direct validation already covers the SA paymaster relay path." >&2
   else
     echo ""
-    echo "=== AA Live Validation ==="
-    (cd "$AA_ROOT" && bash scripts/run_live_testnet_validation.sh --smoke-only)
+    echo "=== SA Live Validation ==="
+    (cd "$SA_ROOT" && bash scripts/run_live_testnet_validation.sh --smoke-only)
   fi
 fi
 

@@ -17,14 +17,14 @@ The DID method is intended for:
 
 - public service discovery
 - publishing the current NeoDID verifier key in W3C DID form
-- exposing stable subject namespaces for Neo vault accounts and AA recovery identities
+- exposing stable subject namespaces for Neo vault accounts and SA recovery identities
 - giving integrators one standard entrypoint for resolver-based interoperability
 
 这个 DID method 用于：
 
 - 公开服务发现
 - 以 W3C DID 的形式发布当前 NeoDID verifier key
-- 为 Neo vault 账户和 AA 恢复身份暴露稳定的 subject namespace
+- 为 Neo vault 账户和 SA 恢复身份暴露稳定的 subject namespace
 - 给集成方提供统一的 resolver 入口
 
 It is **not** intended to publish private claims.
@@ -58,13 +58,13 @@ Examples:
 
 - `did:morpheus:neo_n3:service:neodid`
 - `did:morpheus:neo_n3:vault:6d0656f6dd91469db1c90cc1e574380613f43738`
-- `did:morpheus:neo_n3:aa:<aa-account-id>`
+- `did:morpheus:neo_n3:aa:<sa-account-id>`
 
 示例：
 
 - `did:morpheus:neo_n3:service:neodid`
 - `did:morpheus:neo_n3:vault:6d0656f6dd91469db1c90cc1e574380613f43738`
-- `did:morpheus:neo_n3:aa:<aa-account-id>`
+- `did:morpheus:neo_n3:aa:<sa-account-id>`
 
 ## 3. Subject Types / Subject 类型
 
@@ -100,21 +100,21 @@ Purpose:
 - 表示哪一个 Morpheus 服务对隐私绑定具有权威性
 - 提供 resolver 和 registry 提示，但不泄露绑定的社交身份
 
-### 3.3 AA DID
+### 3.3 SA DID
 
 `did:morpheus:neo_n3:aa:<account-id>`
 
 Purpose:
 
-- represent an Abstract Account recovery namespace
+- represent a Smart Account recovery namespace
 - publish the recovery verifier integration surface
-- connect AA recovery flows to NeoDID-issued tickets
+- connect SA recovery flows to NeoDID-issued tickets
 
 作用：
 
-- 表示一个抽象账户恢复 namespace
+- 表示一个智能账户恢复 namespace
 - 发布恢复验证器的集成入口
-- 把 AA 恢复流程和 NeoDID 签发的票据连接起来
+- 把 SA 恢复流程和 NeoDID 签发的票据连接起来
 
 ## 4. Resolution Endpoint / 解析接口
 
@@ -162,13 +162,13 @@ The DID document uses:
 
 - `@context = https://www.w3.org/ns/did/v1`
 - `JsonWebKey2020` for the NeoDID verifier key
-- service endpoints for registry, Oracle gateway, runtime, and AA recovery integration
+- service endpoints for registry, Oracle gateway, runtime, and SA recovery integration
 
 DID document 使用：
 
 - `@context = https://www.w3.org/ns/did/v1`
 - 使用 `JsonWebKey2020` 表达 NeoDID verifier key
-- 用 service endpoints 表达 registry、Oracle gateway、runtime、AA recovery 集成面
+- 用 service endpoints 表达 registry、Oracle gateway、runtime、SA recovery 集成面
 
 ## 6. Privacy Model / 隐私模型
 
@@ -254,16 +254,16 @@ The DID resolver does not return the JWT or the derived root.
 
 DID resolver 不返回 JWT，也不返回导出的 root。
 
-## 9. AA Recovery Relationship / 与 AA 恢复的关系
+## 9. SA Recovery Relationship / 与 SA 恢复的关系
 
-AA recovery verifiers should treat:
+SA recovery verifiers should treat:
 
 - `did:morpheus:neo_n3:aa:<account-id>`
 
 as the public namespace for recovery authorization,
 while the actual recovery approval still comes from a NeoDID recovery ticket.
 
-AA 恢复验证器应把：
+SA 恢复验证器应把：
 
 - `did:morpheus:neo_n3:aa:<account-id>`
 
@@ -277,17 +277,17 @@ curl "https://oracle.meshmini.app/mainnet/neodid/resolve?did=did:morpheus:neo_n3
 ```
 
 ```bash
-curl "https://oracle.meshmini.app/mainnet/neodid/resolve?did=did:morpheus:neo_n3:aa:<aa-account-id>&format=document"
+curl "https://oracle.meshmini.app/mainnet/neodid/resolve?did=did:morpheus:neo_n3:aa:<sa-account-id>&format=document"
 ```
 
 ## 11. Implementation Notes / 实现说明
 
 - The resolver is a web-layer view over the current Morpheus deployment.
 - The service DID includes the live verifier public key when runtime metadata is available.
-- Vault and AA DIDs are namespace descriptors, not claim disclosures.
+- Vault and SA DIDs are namespace descriptors, not claim disclosures.
 - The authoritative on-chain anchors remain the Neo N3 contracts and NeoNS names.
 
 - resolver 是对当前 Morpheus 部署的一个 Web 层视图。
 - 当 runtime metadata 可用时，service DID 会包含实时 verifier public key。
-- Vault DID 和 AA DID 是 namespace 描述，不是 claim 披露。
+- Vault DID 和 SA DID 是 namespace 描述，不是 claim 披露。
 - 真正的权威锚点仍然是 Neo N3 合约和 NeoNS 域名。

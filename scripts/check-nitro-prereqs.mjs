@@ -80,7 +80,7 @@ const nitroFileGroups = {
   ],
   // The legacy signer has no unit of its own: the documented rollback is to
   // repoint MORPHEUS_NITRO_EIF at morpheus-nitro-signer.eif and restart
-  // morpheus-nitro-signer.service (AA-EDGE-MIGRATION-RUNBOOK.md), so these are
+  // morpheus-nitro-signer.service (SA-EDGE-MIGRATION-RUNBOOK.md), so these are
   // build inputs, not a runnable deployment.
   legacy_signer: [
     'deploy/nitro/Dockerfile.signer-legacy',

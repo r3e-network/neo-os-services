@@ -114,7 +114,7 @@ function resolveOriginBaseUrl(env, network, forwardedPath) {
 // oracle.meshmini.app/<net>/<path>) onto the apps/web public API routes that now
 // serve these trustlessly (on-chain reads + the attested box health). Returns the
 // apps/web path (+ ?network) for the supported public routes, or null for routes
-// that still require the full runtime (compute / AA / signing) — those get a clean
+// that still require the full runtime (compute / SA / signing) — those get a clean
 // 503 instead of proxying the retired origin.
 function mapToAppBackendPath(forwardedPath, network) {
   const p = String(forwardedPath || '/').replace(/\/+$/, '') || '/';
@@ -733,7 +733,7 @@ export default {
     }
 
     // Map the legacy runtime path onto the apps/web public API. Routes that still
-    // need the full runtime (compute/AA/signing) are not mapped -> clean 503 rather
+    // need the full runtime (compute/SA/signing) are not mapped -> clean 503 rather
     // than proxying the retired origin.
     const appPath = mapToAppBackendPath(routing.forwardedPath, routing.network);
     if (appPath === null) {

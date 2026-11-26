@@ -167,8 +167,8 @@ const COLLATION_ALPHABET = [
   '_x',
   'ZZZ',
   'zzz',
-  'aa',
-  'AA',
+  'sa',
+  'SA',
   'Ab',
   'aB',
   'ключ',
@@ -234,7 +234,7 @@ function cborFamily() {
     utf8('pcrs'),
     Buffer.from([0xbf, 0x00, 0x41, 0xbb, 0xff]), // {_ 0: h'BB'}
     text('x'),
-    Buffer.from([0x41, 0xaa]), // h'AA'
+    Buffer.from([0x41, 0xaa]), // h'SA'
   ]);
   const cose = (payloadInner) =>
     Buffer.concat([

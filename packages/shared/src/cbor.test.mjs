@@ -67,8 +67,8 @@ test('COSE_Sign1 with an INDEFINITE-length payload map decodes correctly (the bu
 });
 
 test('attestation-shaped payload with indefinite pcrs map and byte fields', () => {
-  // payload = { "pcrs": {_ 0: h'BB' }, "x": h'AA' }
-  // "pcrs" = 0x64 70 63 72 73 ; indefinite map 0xBF 00 41 BB 0xFF ; "x"=0x61 78 ; h'AA'=0x41 AA
+  // payload = { "pcrs": {_ 0: h'BB' }, "x": h'SA' }
+  // "pcrs" = 0x64 70 63 72 73 ; indefinite map 0xBF 00 41 BB 0xFF ; "x"=0x61 78 ; h'SA'=0x41 SA
   const payloadInner = B(
     0xa2,
     0x64,
@@ -84,7 +84,7 @@ test('attestation-shaped payload with indefinite pcrs map and byte fields', () =
     0x61,
     0x78, // "x"
     0x41,
-    0xaa // h'AA'
+    0xaa // h'SA'
   );
   const cose = Buffer.concat([
     B(0x84, 0x40, 0xa0),
@@ -174,10 +174,10 @@ test('a real ES384-signed COSE_Sign1 verifies through decodeCoseSign1 raw bytes'
   // encodings, to prove BOTH decode paths feed verifying bytes. The indefinite form is
   // exactly the producer/verifier-disagreement case PR #10 unified.
   const userData = encBstr(B(0xde, 0xad, 0xbe, 0xef)); // h'deadbeef' as a CBOR bstr
-  const pcrValue = encBstr(B(0xaa)); // h'aa' as a CBOR bstr
-  // definite pcrs map {0: h'aa'}  →  0xa1 00 41 aa
+  const pcrValue = encBstr(B(0xaa)); // h'sa' as a CBOR bstr
+  // definite pcrs map {0: h'sa'}  →  0xa1 00 41 sa
   const pcrsDefinite = encMap([[Buffer.from([0x00]), pcrValue]]);
-  // indefinite pcrs map {_ 0: h'aa'}  →  0xbf 00 41 aa 0xff
+  // indefinite pcrs map {_ 0: h'sa'}  →  0xbf 00 41 sa 0xff
   const pcrsIndefinite = Buffer.concat([
     Buffer.from([0xbf]),
     Buffer.from([0x00]),

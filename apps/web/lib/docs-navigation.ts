@@ -43,7 +43,7 @@ export const DOCS_NAVIGATION_SECTIONS = [
       { href: '/docs/studio', label: 'Starter Studio', icon: 'boxes' },
       { href: '/docs/neodid', label: 'NeoDID', icon: 'fingerprint' },
       { href: '/docs/r/NEODID_DID_METHOD', label: 'NeoDID DID Method', icon: 'fingerprint' },
-      { href: '/docs/r/AA_SOCIAL_RECOVERY', label: 'AA Social Recovery', icon: 'shield' },
+      { href: '/docs/r/SA_SOCIAL_RECOVERY', label: 'SA Social Recovery', icon: 'shield' },
       { href: '/docs/oracle', label: 'Privacy Oracle', icon: 'shield' },
       { href: '/docs/compute', label: 'Enclave Compute', icon: 'cpu' },
       { href: '/docs/datafeeds', label: 'Datafeeds', icon: 'line-chart' },

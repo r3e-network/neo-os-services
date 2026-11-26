@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ExternalLink, Fingerprint, Search } from 'lucide-react';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import {
-  DEFAULT_NEODID_AA_DID,
+  DEFAULT_NEODID_SA_DID,
   DEFAULT_NEODID_SERVICE_DID,
   DEFAULT_NEODID_VAULT_DID,
 } from '@/lib/neodid-did-common';
@@ -51,7 +51,7 @@ function ResolverClient() {
       [
         { label: 'Service DID', value: DEFAULT_NEODID_SERVICE_DID },
         { label: 'Vault DID', value: DEFAULT_NEODID_VAULT_DID },
-        { label: 'AA DID', value: DEFAULT_NEODID_AA_DID },
+        { label: 'SA DID', value: DEFAULT_NEODID_SA_DID },
       ].filter((item) => item.value),
     []
   );
@@ -133,7 +133,7 @@ function ResolverClient() {
             }}
           >
             Resolve the public W3C DID document for the Morpheus NeoDID service, a vault subject
-            namespace, or an AA recovery namespace. The resolver intentionally exposes service
+            namespace, or an SA recovery namespace. The resolver intentionally exposes service
             metadata and verifier material only. Provider UIDs, master nullifiers, encrypted params,
             and action tickets remain private.
           </p>

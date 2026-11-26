@@ -278,7 +278,7 @@ fn recovery_ticket_fails_closed_for_unverified_providers() {
         &json!({
             "provider": "twitter",
             "provider_uid": "uid-1",
-            "aa_contract": "0x11223344556677889900aabbccddeeff00112233",
+            "sa_contract": "0x11223344556677889900aabbccddeeff00112233",
             "account_id": "acct-1",
             "new_owner": "0xaabbccddeeff00112233445566778899aabbccdd",
             "recovery_nonce": "1",

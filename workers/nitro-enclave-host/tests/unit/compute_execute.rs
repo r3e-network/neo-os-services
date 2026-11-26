@@ -347,7 +347,7 @@ fn caller_key_material_is_rejected_after_compute_and_never_attests() {
         &json!({
             "function": "hash.sha256",
             "input": {},
-            "private_key": "aa".repeat(32),
+            "private_key": "sa".repeat(32),
         }),
     )
     .expect_err("caller key material is rejected");

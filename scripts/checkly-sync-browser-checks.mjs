@@ -14,7 +14,7 @@ if (!apiKey || !accountId) {
   process.exit(1);
 }
 
-const AA_BASE_URL = 'https://neo-abstract-account.vercel.app';
+const SA_BASE_URL = 'https://neo-smart-account.vercel.app';
 const ORACLE_BASE_URL = trimString(
   process.env.MORPHEUS_ORACLE_WEB_URL || 'https://neo-morpheus-oracle.vercel.app'
 );
@@ -63,16 +63,16 @@ function buildOracleComputeReadinessScript(url) {
 
 const desiredChecks = [
   {
-    name: 'aa-home-browser',
-    url: `${AA_BASE_URL}/`,
-    sslCheckDomain: 'neo-abstract-account.vercel.app',
-    script: buildBrowserScript(`${AA_BASE_URL}/`, '/Smart Wallets That Never Lock You Out/i'),
+    name: 'sa-home-browser',
+    url: `${SA_BASE_URL}/`,
+    sslCheckDomain: 'neo-smart-account.vercel.app',
+    script: buildBrowserScript(`${SA_BASE_URL}/`, '/Smart Wallets That Never Lock You Out/i'),
   },
   {
-    name: 'aa-identity-browser',
-    url: `${AA_BASE_URL}/identity`,
-    sslCheckDomain: 'neo-abstract-account.vercel.app',
-    script: buildBrowserScript(`${AA_BASE_URL}/identity`, '/Web3Auth \\/ NeoDID Workspace/i'),
+    name: 'sa-identity-browser',
+    url: `${SA_BASE_URL}/identity`,
+    sslCheckDomain: 'neo-smart-account.vercel.app',
+    script: buildBrowserScript(`${SA_BASE_URL}/identity`, '/Web3Auth \\/ NeoDID Workspace/i'),
   },
   {
     name: 'morpheus-oracle-starter-studio-readiness-browser',
@@ -99,7 +99,7 @@ function buildBrowserPayload(spec) {
     shouldFail: false,
     frequency: 360,
     locations: ['us-east-1'],
-    tags: spec.tags || [projectName, 'aa', 'browser'],
+    tags: spec.tags || [projectName, 'sa', 'browser'],
     sslCheckDomain: spec.sslCheckDomain,
     script: spec.script,
   };

@@ -308,9 +308,9 @@ function buildSubjectDidDocument(parsed: ParsedMorpheusDid, origin: string) {
         id: `${did}#recovery`,
         type: 'MorpheusAARecovery',
         serviceEndpoint: {
-          aa_contract: NETWORKS.neo_n3.aa,
-          aa_nns: NETWORKS.neo_n3.domains.aa,
-          recovery_spec: `${origin}/docs/r/AA_SOCIAL_RECOVERY`,
+          sa_contract: NETWORKS.neo_n3.sa,
+          sa_nns: NETWORKS.neo_n3.domains.sa,
+          recovery_spec: `${origin}/docs/r/SA_SOCIAL_RECOVERY`,
           did_method_spec: `${origin}/docs/r/NEODID_DID_METHOD`,
         },
       },

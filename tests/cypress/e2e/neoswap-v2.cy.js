@@ -469,7 +469,7 @@ describe('NeoSwap v2 E2E Test Suite', () => {
     cy.accessibilityAudit().then((auditResult) => {
       expect(auditResult.violations).to.be.empty;
       expect(auditResult.passes).to.be.greaterThan(50);
-      expect(auditResult.aaCompliance).to.be.true;
+      expect(auditResult.saCompliance).to.be.true;
       expect(auditResult.keyboardNavigation).to.be.true;
       expect(auditResult.screenReaderCompatibility).to.be.true;
     });

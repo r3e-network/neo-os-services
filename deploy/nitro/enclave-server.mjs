@@ -82,7 +82,7 @@ const DEFAULT_PORT = 8787;
 // The confidential execution-plane routes the Cloudflare control plane dispatches
 // to an execution runtime (deploy/cloudflare/morpheus-control-plane/lib/execution
 // -plane.js EXECUTION_PLANE_ROUTES). Serving exactly these from the in-TEE worker
-// handler lets the enclave be that runtime (AA edge migration). Kept in sync with
+// handler lets the enclave be that runtime (SA edge migration). Kept in sync with
 // the control plane's set.
 const EXECUTION_PLANE_PASSTHROUGH = [
   '/oracle/query',
@@ -1983,7 +1983,7 @@ export async function dispatch(method, rawUrl, headers = {}, body = '') {
       return { status: 200, body: handleKeysDerived(parseBody(body)) };
     }
 
-    // Execution-plane passthrough (AA edge migration): the Cloudflare control
+    // Execution-plane passthrough (SA edge migration): the Cloudflare control
     // plane routes oracle compute + neodid jobs to these specific worker routes.
     // Serving them from the in-process worker handler makes the enclave a valid
     // confidential execution runtime (compute happens in-TEE), replacing the dead

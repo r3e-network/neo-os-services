@@ -158,7 +158,7 @@ function buildRequiredKeyList() {
     'WEB3AUTH_JWKS_URL',
     'VITE_WEB3AUTH_CLIENT_ID',
     'VITE_WEB3AUTH_NETWORK',
-    // AA relay config
+    // SA relay config
     'AA_RELAY_RPC_URL',
     'VITE_AA_RELAY_RPC_URL',
     'VITE_AA_RELAY_URL',
@@ -185,7 +185,7 @@ function main() {
   const oracleRoot = process.cwd();
   const siblingRoot = path.resolve(oracleRoot, '..');
 
-  const aaRoot = path.join(siblingRoot, 'neo-abstract-account');
+  const saRoot = path.join(siblingRoot, 'neo-smart-account');
   const platformRoot = path.join(siblingRoot, 'neo-os-web');
 
   const oracleExtra = [
@@ -197,7 +197,7 @@ function main() {
     'apps/web/.env.local',
   ];
 
-  const aaExtra = ['frontend/.env.local', 'frontend/.env'];
+  const saExtra = ['frontend/.env.local', 'frontend/.env'];
 
   const platformExtra = ['platform/host-app/.env.local', 'platform/admin-console/.env.local'];
 
@@ -210,9 +210,9 @@ function main() {
       extraFiles: oracleExtra,
     })
   );
-  if (fs.existsSync(aaRoot)) {
+  if (fs.existsSync(saRoot)) {
     sections.push(
-      collectRepoSections({ title: 'neo-abstract-account', repoRoot: aaRoot, extraFiles: aaExtra })
+      collectRepoSections({ title: 'neo-smart-account', repoRoot: saRoot, extraFiles: saExtra })
     );
   }
   if (fs.existsSync(platformRoot)) {

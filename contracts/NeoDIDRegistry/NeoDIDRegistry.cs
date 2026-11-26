@@ -25,7 +25,7 @@ namespace MorpheusOracle.Contracts
     /// Morpheus or NeoDID off-chain flows produce signed binding and action-ticket payloads; this
     /// contract verifies those signatures, records master nullifiers, and enforces one-time action
     /// nullifier consumption. It intentionally stays separate from both the Oracle gateway and the
-    /// AA core.
+    /// SA core.
     /// </remarks>
     [DisplayName("NeoDIDRegistry")]
     [ManifestExtra("Author", "Morpheus Oracle")]

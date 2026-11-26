@@ -23,7 +23,7 @@ export function buildNeoDidVaultDid(vaultHash160: string) {
   return `did:${MORPHEUS_DID_METHOD}:${MORPHEUS_NEODID_NETWORK}:vault:${normalized}`;
 }
 
-export function buildNeoDidAaDid(accountId: string) {
+export function buildNeoDidSaDid(accountId: string) {
   return `did:${MORPHEUS_DID_METHOD}:${MORPHEUS_NEODID_NETWORK}:aa:${encodeDidSegment(accountId)}`;
 }
 
@@ -31,6 +31,6 @@ export const DEFAULT_NEODID_SERVICE_DID = buildNeoDidServiceDid();
 export const DEFAULT_NEODID_VAULT_DID = buildNeoDidVaultDid(
   '6d0656f6dd91469db1c90cc1e574380613f43738'
 );
-export const DEFAULT_NEODID_AA_DID = process.env.NEXT_PUBLIC_MORPHEUS_NEODID_AA_ACCOUNT_ID
-  ? buildNeoDidAaDid(process.env.NEXT_PUBLIC_MORPHEUS_NEODID_AA_ACCOUNT_ID)
+export const DEFAULT_NEODID_SA_DID = process.env.NEXT_PUBLIC_MORPHEUS_NEODID_SA_ACCOUNT_ID
+  ? buildNeoDidSaDid(process.env.NEXT_PUBLIC_MORPHEUS_NEODID_SA_ACCOUNT_ID)
   : '';

@@ -677,16 +677,16 @@ rename them. Format: default + one-line semantics.
   中文：分网络 paymaster 开关；mainnet 默认关闭。
 
 - `MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH` / `_MULTI_HOOK_HASH` / `_WHITELIST_HOOK_HASH` / `_POLICY_ID` / `_NEO_RPC_URL` / `_MAX_GAS_UNITS`
-  English: Testnet paymaster wiring: AA core and hook contract hashes, policy id, RPC override, and per-op gas ceiling.
-  中文：testnet paymaster 接线：AA core 与 hook 合约地址、policy id、RPC 覆盖和单次操作 gas 上限。
+  English: Testnet paymaster wiring: SA core and hook contract hashes, policy id, RPC override, and per-op gas ceiling.
+  中文：testnet paymaster 接线：SA core 与 hook 合约地址、policy id、RPC 覆盖和单次操作 gas 上限。
 
 - `MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS` / `_ALLOW_DAPPS` / `_ALLOW_TARGETS` / `_ALLOW_METHODS` / `_BLOCK_ACCOUNTS`
   English: Comma-separated allow/deny lists evaluated before sponsoring a user operation.
   中文：代付前检查的逗号分隔允许/拒绝清单。
 
 - `MORPHEUS_PAYMASTER_TESTNET_ALLOW_USEROP_TARGETS` / `MORPHEUS_PAYMASTER_MAINNET_ALLOW_USEROP_TARGETS`
-  English: Explicit inner-contract allowlists for AA user operations when an on-chain whitelist hook is not configured. User operations fail closed unless this list or the on-chain hook policy is configured.
-  中文：AA user operation 未配置链上白名单 hook 时使用的内层合约白名单；两种策略都未配置时拒绝代付。
+  English: Explicit inner-contract allowlists for SA user operations when an on-chain whitelist hook is not configured. User operations fail closed unless this list or the on-chain hook policy is configured.
+  中文：SA user operation 未配置链上白名单 hook 时使用的内层合约白名单；两种策略都未配置时拒绝代付。
 
 ### NeoX Message Lane / NeoX 消息通道
 

@@ -341,7 +341,7 @@ fn build_business_result(request_type: &str, worker_body: &JsValue) -> JsValue {
         "symbol",
         "action_id",
         "action_nullifier",
-        "aa_contract",
+        "sa_contract",
         "verifier_contract",
         "account_id",
         "account_address",

@@ -303,7 +303,7 @@ Each first-level directory under `apps/`, `workers/`, and `packages/` is a works
 
 ### `config/` — Network Registry
 
-- `config/networks/mainnet.json` — Canonical mainnet registry (RPC URLs, contract addresses, CVM IDs, AA config).
+- `config/networks/mainnet.json` — Canonical mainnet registry (RPC URLs, contract addresses, CVM IDs, SA config).
 - `config/networks/testnet.json` — Canonical testnet registry.
 
 ## Where to Put New Code

@@ -57,8 +57,8 @@ Current Neo N3 anchors:
 | NeoDIDRegistry              | `0xb81f31ea81e279793b30411b82c2e82078b63105`           | unpublished                                            |
 | Oracle NNS                  | `oracle.morpheus.neo`                                  | unassigned                                             |
 | DataFeed NNS                | `pricefeed.morpheus.neo`                               | unassigned                                             |
-| AA NNS                      | `smartwallet.neo`                                      | unassigned                                             |
-| AA alias NNS                | `aa.morpheus.neo`                                      | unassigned                                             |
+| SA NNS                      | `smartwallet.neo`                                      | unassigned                                             |
+| SA alias NNS                | `sa.morpheus.neo`                                      | unassigned                                             |
 | NeoDID NNS                  | `neodid.morpheus.neo`                                  | unassigned                                             |
 
 Operational notes:
@@ -67,9 +67,9 @@ Operational notes:
 - the canonical testnet optional callback adapter for shared infra is `0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b`
 - the current testnet example consumer used by live validation probes resolves to the same shared optional adapter deployment
 - testnet NeoDID registry remains unpublished in the shared registry until a stable shared deployment is intentionally promoted
-- `UnifiedSmartWalletV3` is the stable AA runtime name; raw deployment manifest suffixes are internal deployment metadata rather than user-facing contract names
-- mainnet AA ecosystem contracts are also published under `smartwallet.neo` subdomains such as `core.smartwallet.neo`, `web3auth.smartwallet.neo`, and `recovery.smartwallet.neo`
-- `aa.morpheus.neo` now resolves to the same canonical mainnet AA address as `smartwallet.neo`; treat it as an additional alias, not the primary public name
+- `UnifiedSmartWalletV3` is the stable SA runtime name; raw deployment manifest suffixes are internal deployment metadata rather than user-facing contract names
+- mainnet SA ecosystem contracts are also published under `smartwallet.neo` subdomains such as `core.smartwallet.neo`, `web3auth.smartwallet.neo`, and `recovery.smartwallet.neo`
+- `sa.morpheus.neo` now resolves to the same canonical mainnet SA address as `smartwallet.neo`; treat it as an additional alias, not the primary public name
 
 ## 1. Concepts
 
@@ -112,7 +112,7 @@ Important properties:
 
 ### NeoDID
 
-Use NeoDID when you need privacy-preserving identity binding, unlinkable action authorization, or AA social recovery.
+Use NeoDID when you need privacy-preserving identity binding, unlinkable action authorization, or SA social recovery.
 
 Important properties:
 
@@ -591,14 +591,14 @@ curl "http://localhost:3000/api/neodid/resolve?did=did:morpheus:neo_n3:service:n
 Resolve a document-only subject DID:
 
 ```bash
-curl "http://localhost:3000/api/neodid/resolve?did=did:morpheus:neo_n3:aa:<aa-account-id>&format=document"
+curl "http://localhost:3000/api/neodid/resolve?did=did:morpheus:neo_n3:aa:<sa-account-id>&format=document"
 ```
 
 The public DID layer is for:
 
 - service discovery
 - verifier-key publication
-- registry / Oracle / AA recovery endpoint hints
+- registry / Oracle / SA recovery endpoint hints
 
 It is not for:
 
@@ -683,9 +683,9 @@ curl http://localhost:3000/api/neodid/recovery-ticket \
   -d '{
     "provider":"web3auth",
     "network":"neo_n3",
-    "aa_contract":"0x0268a387913b250166ddec032b03332690a1ef78",
+    "sa_contract":"0x0268a387913b250166ddec032b03332690a1ef78",
     "verifier_contract":"0x198b3a9cec9bccc2110d19bd929b10374a9d034d",
-    "account_id":"<aa-account-id>",
+    "account_id":"<sa-account-id>",
     "new_owner":"0x89b05cac00804648c666b47ecb1c57bc185821b7",
     "recovery_nonce":"7",
     "expires_at":"1735689600",
@@ -782,7 +782,7 @@ This is the correct place to add pairs whose provider symbols differ from the no
 - use `privacy oracle` when you need fetch + optional secret + optional compute
 - use `privacy compute` when you do not need an external fetch
 - use `pricefeed` for standardized public market data storage
-- use `neodid` for privacy-preserving identity binding, action authorization, and AA recovery
+- use `neodid` for privacy-preserving identity binding, action authorization, and SA recovery
 - for contracts, prefer provider-scoped storage pairs like `TWELVEDATA:NEO-USD`
 - if you need all currently stored feed pairs, use `GetAllPairs()` / `getAllPairs()`
 - use the public DID resolver only for service discovery and verifier material, not for private identity claims

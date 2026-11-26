@@ -37,8 +37,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -46,11 +46,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -59,7 +59,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -74,7 +74,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -686,11 +686,11 @@
             "morpheus_oracle": "oracle.morpheus.neo",
             "morpheus_callback_consumer": "callback.morpheus.neo",
             "morpheus_datafeed": "pricefeed.morpheus.neo",
-            "morpheus_aa": "smartwallet.neo",
-            "morpheus_aa_alias": "aa.morpheus.neo",
+            "morpheus_sa": "smartwallet.neo",
+            "morpheus_sa_alias": "sa.morpheus.neo",
             "morpheus_neodid": "neodid.morpheus.neo"
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "core.smartwallet.neo",
             "web3auth": "web3auth.smartwallet.neo",
             "recovery": "recovery.smartwallet.neo",
@@ -711,12 +711,12 @@
             "morpheus_oracle": "0xf54d8584ef82315c1800373272ab08ae0db2d5ef",
             "oracle_callback_consumer": "0xe1226268f2fe08bea67fb29e1c8fda0d7c8e9844",
             "morpheus_datafeed": "0x03013f49c42a14546c8bbe58f9d434c3517fccab",
-            "abstract_account": "0x0268a387913b250166ddec032b03332690a1ef78",
+            "smart_account": "0x0268a387913b250166ddec032b03332690a1ef78",
             "morpheus_neodid": "0xb81f31ea81e279793b30411b82c2e82078b63105",
-            "aa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
-            "aa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf"
+            "sa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
+            "sa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf"
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0x029403034a14cd86f956c6e52dbd253476b3a70c3cfa41444c36255078d4ca11",
@@ -725,7 +725,7 @@
             "legacy_core_hash": "0x9742b4ed62a84a886f404d36149da6147528ee33",
             "legacy_core_update_tx": "0xb0e163734ffd0641b44c6091f373f0b09acdde03c693f465c97e6659f2dda035"
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0xf5c452cd4ba29dcdc47026383568c0d8b38d9272",
             "social_recovery": "0x198b3a9cec9bccc2110d19bd929b10374a9d034d",
             "session_key": "0x3ba8333406e59f9fd83cf378b33706a33d9f3755"
@@ -1341,11 +1341,11 @@
             "morpheus_oracle": "oracle.morpheus.neo",
             "morpheus_callback_consumer": "callback.morpheus.neo",
             "morpheus_datafeed": "pricefeed.morpheus.neo",
-            "morpheus_aa": "smartwallet.neo",
-            "morpheus_aa_alias": "aa.morpheus.neo",
+            "morpheus_sa": "smartwallet.neo",
+            "morpheus_sa_alias": "sa.morpheus.neo",
             "morpheus_neodid": "neodid.morpheus.neo"
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "core.smartwallet.neo",
             "web3auth": "web3auth.smartwallet.neo",
             "recovery": "recovery.smartwallet.neo",
@@ -1366,12 +1366,12 @@
             "morpheus_oracle": "0xf54d8584ef82315c1800373272ab08ae0db2d5ef",
             "oracle_callback_consumer": "0xe1226268f2fe08bea67fb29e1c8fda0d7c8e9844",
             "morpheus_datafeed": "0x03013f49c42a14546c8bbe58f9d434c3517fccab",
-            "abstract_account": "0x0268a387913b250166ddec032b03332690a1ef78",
+            "smart_account": "0x0268a387913b250166ddec032b03332690a1ef78",
             "morpheus_neodid": "0xb81f31ea81e279793b30411b82c2e82078b63105",
-            "aa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
-            "aa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf"
+            "sa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
+            "sa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf"
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0x029403034a14cd86f956c6e52dbd253476b3a70c3cfa41444c36255078d4ca11",
@@ -1380,7 +1380,7 @@
             "legacy_core_hash": "0x9742b4ed62a84a886f404d36149da6147528ee33",
             "legacy_core_update_tx": "0xb0e163734ffd0641b44c6091f373f0b09acdde03c693f465c97e6659f2dda035"
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0xf5c452cd4ba29dcdc47026383568c0d8b38d9272",
             "social_recovery": "0x198b3a9cec9bccc2110d19bd929b10374a9d034d",
             "session_key": "0x3ba8333406e59f9fd83cf378b33706a33d9f3755"
@@ -1990,8 +1990,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -1999,11 +1999,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -2012,7 +2012,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -2027,7 +2027,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -2647,8 +2647,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -2656,11 +2656,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -2669,7 +2669,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -2684,7 +2684,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -3299,8 +3299,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -3308,11 +3308,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -3321,7 +3321,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -3336,7 +3336,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -3951,8 +3951,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -3960,11 +3960,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -3973,7 +3973,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -3988,7 +3988,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -4042,8 +4042,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -4051,11 +4051,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -4064,7 +4064,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -4079,7 +4079,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -4133,8 +4133,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -4142,11 +4142,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -4155,7 +4155,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -4170,7 +4170,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -4225,8 +4225,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -4234,11 +4234,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -4247,7 +4247,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -4262,7 +4262,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -4878,8 +4878,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -4887,11 +4887,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -4900,7 +4900,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -4915,7 +4915,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },
@@ -5535,8 +5535,8 @@
           "domains": {
             "morpheus_oracle": "",
             "morpheus_datafeed": "",
-            "morpheus_aa": "",
-            "morpheus_aa_alias": "",
+            "morpheus_sa": "",
+            "morpheus_sa_alias": "",
             "morpheus_neodid": ""
           },
           "contracts": {
@@ -5544,11 +5544,11 @@
             "morpheus_oracle_legacy_v1_retired": "0x4b882e94ed766807c4fd728768f972e13008ad52",
             "oracle_callback_consumer": "0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b",
             "morpheus_datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-            "abstract_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-            "aa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
+            "smart_account": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+            "sa_address_market": "0x6b979cdd246cc6491a20000a2a822e497c92c23b",
             "morpheus_neodid": ""
           },
-          "aa_runtime": {
+          "sa_runtime": {
             "display_name": "UnifiedSmartWalletV3",
             "abi_generation": "v3",
             "core_deploy_tx": "0xbcee817781bb57e66d7373c25c1b951bbe7bce9ebc355fb38f7d23b21cc515c0",
@@ -5557,7 +5557,7 @@
             "web3auth_verifier_authorize_core_tx": "0x1a59299e397ce7e8b482691338485cd0ee2d82aa6655f836a338d24d4c6ab472",
             "web3auth_verifier_nef_checksum": 2926105305
           },
-          "aa_subdomains": {
+          "sa_subdomains": {
             "core": "",
             "web3auth": "",
             "recovery": "",
@@ -5572,7 +5572,7 @@
             "token_hook": "",
             "multi_hook": ""
           },
-          "aa_verifiers": {
+          "sa_verifiers": {
             "web3auth": "0x1111f5b6b046a964c75d208998c13945ce172e85",
             "social_recovery": ""
           },

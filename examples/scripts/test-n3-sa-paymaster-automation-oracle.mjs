@@ -29,8 +29,8 @@ const oracleRepoRoot = path.resolve(scriptDirectory, '..', '..');
 
 async function resolveAbstractAccountRepoRoot() {
   const candidates = [
-    process.env.NEO_ABSTRACT_ACCOUNT_REPO,
-    path.resolve(oracleRepoRoot, '..', 'neo-abstract-account'),
+    process.env.NEO_SMART_ACCOUNT_REPO,
+    path.resolve(oracleRepoRoot, '..', 'neo-smart-account'),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -42,21 +42,21 @@ async function resolveAbstractAccountRepoRoot() {
   }
 
   throw new Error(
-    'Unable to resolve neo-abstract-account checkout. Set NEO_ABSTRACT_ACCOUNT_REPO to the repo root.'
+    'Unable to resolve neo-smart-account checkout. Set NEO_SMART_ACCOUNT_REPO to the repo root.'
   );
 }
 
-const aaRepoRoot = await resolveAbstractAccountRepoRoot();
+const saRepoRoot = await resolveAbstractAccountRepoRoot();
 const { ethers } = require('ethers');
 const {
   buildV3UserOperationTypedData,
   sanitizeHex,
-} = require(path.join(aaRepoRoot, 'sdk/js/src/metaTx.js'));
+} = require(path.join(saRepoRoot, 'sdk/js/src/metaTx.js'));
 const {
   AbstractAccountClient,
-} = require(path.join(aaRepoRoot, 'sdk/js/src/index.js'));
+} = require(path.join(saRepoRoot, 'sdk/js/src/index.js'));
 const relayModule = await import(
-  pathToFileURL(path.join(aaRepoRoot, 'frontend/api/relay-transaction.js')).href
+  pathToFileURL(path.join(saRepoRoot, 'frontend/api/relay-transaction.js')).href
 );
 const relayHandler = relayModule.default;
 let localPaymasterHandlerPromise = null;
@@ -76,7 +76,7 @@ function assertCondition(condition, message) {
 }
 
 function logStage(message, data = undefined) {
-  const prefix = `[aa-paymaster-automation] ${message}`;
+  const prefix = `[sa-paymaster-automation] ${message}`;
   if (data === undefined) {
     console.log(prefix);
     return;
@@ -365,12 +365,12 @@ async function runPhalaRemoteShell(
   { maxBuffer = 10 * 1024 * 1024 } = {}
 ) {
   let lastError = null;
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'aa-paymaster-automation-'));
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'sa-paymaster-automation-'));
   const localScriptPath = path.join(tempDir, 'remote.sh');
   await writeFile(localScriptPath, shellScript, { mode: 0o700 });
 
   for (let attempt = 1; attempt <= PHALA_SSH_RETRIES; attempt += 1) {
-    const remoteScriptPath = `/tmp/aa-paymaster-automation-${Date.now()}-${attempt}.sh`;
+    const remoteScriptPath = `/tmp/sa-paymaster-automation-${Date.now()}-${attempt}.sh`;
     try {
       await execFileAsync(
         'phala',
@@ -401,7 +401,7 @@ async function runPhalaRemoteShell(
 }
 
 async function callLocalPaymasterAuthorize(_apiToken, body) {
-  const policyId = trimString(process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID || 'testnet-aa');
+  const policyId = trimString(process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID || 'testnet-sa');
   const maxGasUnits = Number(process.env.MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS || 0);
   const allowTargets = String(process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS || '')
     .split(',')
@@ -475,7 +475,7 @@ function ensureLocalPaymasterTestnetPolicyDefaults(coreHash, { force = false } =
     process.env.MORPHEUS_PAYMASTER_TESTNET_ENABLED = 'true';
   }
   if (force || !trimString(process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID)) {
-    process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-aa';
+    process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-sa';
   }
   if (force || Number(process.env.MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS || 0) <= 0) {
     process.env.MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS = '5000000';
@@ -609,7 +609,7 @@ function buildAutomationRegisterPayload(executeAtIso) {
         symbol: 'TWELVEDATA:NEO-USD',
         json_path: 'price',
         target_chain: 'neo_n3',
-        tag: 'aa-paymaster-automation',
+        tag: 'sa-paymaster-automation',
       },
     },
     max_executions: 1,
@@ -621,7 +621,7 @@ function escapeForCSharpStringLiteral(value) {
 }
 
 async function compilePaymasterAutomationConsumer(executeAtIso) {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'aa-paymaster-automation-consumer-'));
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'sa-paymaster-automation-consumer-'));
   const outDir = path.join(tempDir, 'out');
   await mkdir(outDir, { recursive: true });
   const registerPayloadJson = escapeForCSharpStringLiteral(
@@ -635,10 +635,10 @@ using Neo.SmartContract.Framework.Attributes;
 using Neo.SmartContract.Framework.Native;
 using Neo.SmartContract.Framework.Services;
 
-[DisplayName("AAPaymasterAutomationConsumer")]
+[DisplayName("SAPaymasterAutomationConsumer")]
 [ContractPermission("*", "request")]
 [ContractPermission("0xd2a4cff31913016155e38e474a2c06d08be276cf", "transfer")]
-public class AAPaymasterAutomationConsumer : SmartContract
+public class SAPaymasterAutomationConsumer : SmartContract
 {
     private static readonly byte[] PREFIX_ADMIN = new byte[] { 0x01 };
     private static readonly byte[] PREFIX_ORACLE = new byte[] { 0x02 };
@@ -746,20 +746,20 @@ public class AAPaymasterAutomationConsumer : SmartContract
     <PackageReference Include="Neo.SmartContract.Framework" Version="3.9.1" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="AAPaymasterAutomationConsumer.cs" />
+    <Compile Include="SAPaymasterAutomationConsumer.cs" />
   </ItemGroup>
 </Project>
 `;
-  await writeFile(path.join(tempDir, 'AAPaymasterAutomationConsumer.cs'), source);
-  await writeFile(path.join(tempDir, 'AAPaymasterAutomationConsumer.csproj'), csproj);
+  await writeFile(path.join(tempDir, 'SAPaymasterAutomationConsumer.cs'), source);
+  await writeFile(path.join(tempDir, 'SAPaymasterAutomationConsumer.csproj'), csproj);
   await execFileAsync(
     path.join(process.env.HOME || '~', '.dotnet/tools/nccs'),
     [
-      path.join(tempDir, 'AAPaymasterAutomationConsumer.csproj'),
+      path.join(tempDir, 'SAPaymasterAutomationConsumer.csproj'),
       '-o',
       outDir,
       '--base-name',
-      'AAPaymasterAutomationConsumer',
+      'SAPaymasterAutomationConsumer',
       '--assembly',
     ],
     {
@@ -1145,7 +1145,7 @@ async function main() {
   const account = new wallet.Account(TEST_WIF);
   const rpcClient = new neoRpc.RPCClient(RPC_URL);
   const networkMagic = Number(deployment.network_magic || 894710606);
-  const aaClient = new AbstractAccountClient(RPC_URL, CORE_HASH);
+  const saClient = new AbstractAccountClient(RPC_URL, CORE_HASH);
   const evmSigner = ethers.Wallet.createRandom();
   const verifierPubKey = sanitizeHex(evmSigner.signingKey.publicKey);
   const paymasterEscapeTimelock = Number(
@@ -1153,7 +1153,7 @@ async function main() {
   );
   const paymasterAccountId = normalizeHash(
     PAYMASTER_ACCOUNT_ID_OVERRIDE ||
-      `0x${aaClient.deriveRegistrationAccountIdHash({
+      `0x${saClient.deriveRegistrationAccountIdHash({
         verifierContractHash: WEB3AUTH_VERIFIER_HASH,
         verifierParamsHex: verifierPubKey,
         hookContractHash: '',
@@ -1192,9 +1192,9 @@ async function main() {
       account,
       RPC_URL,
       networkMagic,
-      'AAPaymasterAutomationConsumer',
+      'SAPaymasterAutomationConsumer',
       consumerBuild.outDir,
-      `aa-paymaster-automation-${Date.now()}`
+      `sa-paymaster-automation-${Date.now()}`
     );
     consumerHash = consumerDeploy.hash;
     logStage('consumer deployed', { consumer_hash: consumerHash, txid: consumerDeploy.txid });
@@ -1240,7 +1240,7 @@ async function main() {
   const defaultAccountRegistersVerifier = !PAYMASTER_ACCOUNT_ID_OVERRIDE;
   let register = null;
   try {
-    logStage('registering paymaster AA account if needed', normalizeHash(paymasterAccountId));
+    logStage('registering paymaster SA account if needed', normalizeHash(paymasterAccountId));
     register = await invokePersisted(
       rpcClient,
       CORE_HASH,
@@ -1327,7 +1327,7 @@ async function main() {
     stringParam('automation_register'),
     stringParam(automationRegisterPayload),
   ];
-  const argsHashHex = await aaClient.computeArgsHash(signingArgs);
+  const argsHashHex = await saClient.computeArgsHash(signingArgs);
   const deadline = BigInt(Date.now() + 60 * 60 * 1000);
   const typedData = buildV3UserOperationTypedData({
     chainId: networkMagic,
@@ -1420,7 +1420,7 @@ async function main() {
   );
   assertCondition(
     automationRegisterCallback?.success === true,
-    'automation register callback should succeed through paymaster-sponsored AA execution'
+    'automation register callback should succeed through paymaster-sponsored SA execution'
   );
   const automationId = trimString(
     automationRegisterCallback.result_json?.result?.automation_id ||
@@ -1456,7 +1456,7 @@ async function main() {
     network: 'testnet',
     rpc_url: RPC_URL,
     network_magic: networkMagic,
-    aa_core_hash: normalizeHash(CORE_HASH),
+    sa_core_hash: normalizeHash(CORE_HASH),
     web3auth_verifier_hash: normalizeHash(WEB3AUTH_VERIFIER_HASH),
     oracle_hash: oracleHash,
     callback_consumer_hash: consumerHash,
@@ -1485,17 +1485,17 @@ async function main() {
   };
 
   const markdownReport = [
-    '# N3 AA Paymaster Automation Oracle Validation',
+    '# N3 SA Paymaster Automation Oracle Validation',
     '',
     `Date: ${generatedAt}`,
     '',
     '## Scope',
     '',
-    'This probe validates the final integrated path where Morpheus paymaster pre-authorizes an AA `executeUserOp`, the AA account calls a downstream consumer to register automation, and the later automation execution triggers a Morpheus privacy_oracle callback successfully.',
+    'This probe validates the final integrated path where Morpheus paymaster pre-authorizes an SA `executeUserOp`, the SA account calls a downstream consumer to register automation, and the later automation execution triggers a Morpheus privacy_oracle callback successfully.',
     '',
     '## Result',
     '',
-    `- AA core: \`${normalizeHash(CORE_HASH)}\``,
+    `- SA core: \`${normalizeHash(CORE_HASH)}\``,
     `- Account id: \`${normalizeHash(paymasterAccountId)}\``,
     `- Consumer: \`${consumerHash}\``,
     `- Relay tx: \`${relay.txid}\``,
@@ -1509,12 +1509,12 @@ async function main() {
     '',
     '## Conclusion',
     '',
-    'A paymaster-sponsored `executeUserOp` can register downstream automation through an AA account, and the later automation execution still reaches the Morpheus privacy_oracle callback path successfully. This closes the final integrated paymaster -> AA -> automation -> Oracle proof gap on testnet.',
+    'A paymaster-sponsored `executeUserOp` can register downstream automation through an SA account, and the later automation execution still reaches the Morpheus privacy_oracle callback path successfully. This closes the final integrated paymaster -> SA -> automation -> Oracle proof gap on testnet.',
     '',
   ].join('\n');
 
   const artifacts = await writeValidationArtifacts({
-    baseName: 'n3-aa-paymaster-automation-oracle',
+    baseName: 'n3-sa-paymaster-automation-oracle',
     network: 'testnet',
     generatedAt,
     jsonReport,
@@ -1540,9 +1540,9 @@ main().catch((error) => {
   const message = error?.stack || error?.message || String(error);
   if (/addAllowedCallback/i.test(message)) {
     writeSkippedValidationArtifacts({
-      baseName: 'n3-aa-paymaster-automation-oracle',
+      baseName: 'n3-sa-paymaster-automation-oracle',
       network: 'testnet',
-      title: 'N3 AA Paymaster Automation Oracle Validation',
+      title: 'N3 SA Paymaster Automation Oracle Validation',
       reason: 'requires-privileged-callback-registration',
       details: { error: message },
     })

@@ -97,7 +97,7 @@ fn price_body_without_binding() -> serde_json::Value {
         "chain": "neo_n3",
         "request_type": "oracle_query",
         "request_id": "4242",
-        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "aa".repeat(20)) },
+        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "sa".repeat(20)) },
         "fulfillment_context": {},
         "nonce": "",
     })
@@ -111,7 +111,7 @@ fn neo_n3_with_app_id_digest_envelope_and_signature_byte_exact() {
         "chain": "neo_n3",
         "request_type": "oracle_query",
         "request_id": "4242",
-        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "aa".repeat(20)) },
+        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "sa".repeat(20)) },
         "fulfillment_context": {
             "app_id": "demo.app",
             "module_id": intent.module_id,
@@ -229,7 +229,7 @@ fn neox_fulfillment_uses_structured_verifier_custody_and_exposes_delivery_fields
         "chain": "neox",
         "request_type": "oracle_query",
         "request_id": "4242",
-        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "aa".repeat(20)) },
+        "payload": { "symbol": "BTC/USD", "requester": format!("0x{}", "sa".repeat(20)) },
         "fulfillment_context": {
             "app_id": "demo.app",
             "module_id": intent.module_id,

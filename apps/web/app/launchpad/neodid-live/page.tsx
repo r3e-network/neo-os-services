@@ -37,7 +37,7 @@ export default function NeoDidWeb3AuthLivePage() {
               dependency from the public runtime surface.
             </p>
             <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-              The canonical live identity workspace now lives with the Abstract Account frontend,
+              The canonical live identity workspace now lives with the Smart Account frontend,
               while this oracle app remains the source of truth for NeoDID docs, resolver flows,
               verifier tooling, and Oracle request composition.
             </p>
@@ -106,7 +106,7 @@ export default function NeoDidWeb3AuthLivePage() {
                 </p>
               </Link>
               <a
-                href="https://github.com/r3e-network/neo-abstract-account"
+                href="https://github.com/r3e-network/neo-smart-account"
                 target="_blank"
                 rel="noreferrer"
                 className="card-industrial"
@@ -116,14 +116,14 @@ export default function NeoDidWeb3AuthLivePage() {
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                 >
                   <span style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                    AA Frontend Repo
+                    SA Frontend Repo
                   </span>
                   <ArrowRight size={18} color="var(--neo-green)" />
                 </div>
                 <p
                   style={{ color: 'var(--text-secondary)', marginTop: '0.75rem', marginBottom: 0 }}
                 >
-                  Use the AA frontend workspace for live Web3Auth login and DID-connected recovery
+                  Use the SA frontend workspace for live Web3Auth login and DID-connected recovery
                   flows.
                 </p>
               </a>

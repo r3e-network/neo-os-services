@@ -580,7 +580,7 @@ fn resolve_uint256_text(value: Option<&Json>, field_name: &str) -> Result<String
 fn resolve_recovery_action_id(
     payload: &Json,
     network: &str,
-    aa_contract: &str,
+    sa_contract: &str,
     account_id: &str,
     new_owner: &str,
     recovery_nonce: &str,
@@ -592,17 +592,21 @@ fn resolve_recovery_action_id(
     if !explicit.is_empty() {
         return finish_required_text(explicit, "action_id");
     }
+    // AA→SA protocol switch: the derived action-id tag is now "sa_recovery"
+    // (digest preimage + display prefix renamed together). Old-domain tickets
+    // cut off at this switch — no dual-domain verification, pre-switch
+    // action ids simply fail the digest check.
     let joined = [
-        "aa_recovery",
+        "sa_recovery",
         network,
-        aa_contract,
+        sa_contract,
         account_id,
         new_owner,
         recovery_nonce,
     ]
     .join("\u{1f}");
     let digest = sha256_hex(joined.as_bytes());
-    finish_required_text(format!("aa_recovery:{digest}"), "action_id")
+    finish_required_text(format!("sa_recovery:{digest}"), "action_id")
 }
 
 fn resolve_zklogin_action_id(payload: &Json, derived_parts: [&str; 7]) -> Result<String, String> {
@@ -670,7 +674,7 @@ fn build_action_digest_bytes(
 
 struct RecoveryTicket {
     network: String,
-    aa_contract: String,
+    sa_contract: String,
     verifier_contract: Option<String>,
     account_address: Option<String>,
     account_id: String,
@@ -686,7 +690,7 @@ fn build_recovery_digest_bytes(ticket: &RecoveryTicket) -> Result<[u8; 32], Stri
     let mut input = Vec::new();
     input.extend_from_slice(NEODID_RECOVERY_DOMAIN);
     input.extend_from_slice(&encode_length_prefixed_ascii(&ticket.network)?);
-    input.extend_from_slice(&hex_bytes_0x(&ticket.aa_contract));
+    input.extend_from_slice(&hex_bytes_0x(&ticket.sa_contract));
     input.extend_from_slice(&encode_hash160_or_zero(ticket.verifier_contract.as_deref()));
     input.extend_from_slice(&encode_hash160_or_zero(ticket.account_address.as_deref()));
     input.extend_from_slice(&encode_length_prefixed_ascii(&ticket.account_id)?);
@@ -851,12 +855,12 @@ pub fn neodid_recovery_ticket(io: &NeoDidIo<'_>, resolved_payload: &Json) -> Res
         js_first_truthy(resolved_payload, &["network", "target_chain"]).or(Some(&neo_n3)),
         "network",
     )?;
-    let aa_contract = resolve_hash160(
+    let sa_contract = resolve_hash160(
         js_first_truthy(
             resolved_payload,
-            &["aa_contract", "account_contract", "wallet_contract"],
+            &["sa_contract", "account_contract", "wallet_contract"],
         ),
-        "aa_contract",
+        "sa_contract",
     )?;
     let verifier_contract = resolve_optional_hash160(
         js_first_truthy(
@@ -898,7 +902,7 @@ pub fn neodid_recovery_ticket(io: &NeoDidIo<'_>, resolved_payload: &Json) -> Res
     let action_id = resolve_recovery_action_id(
         resolved_payload,
         &network,
-        &aa_contract,
+        &sa_contract,
         &account_id,
         &new_owner,
         &recovery_nonce,
@@ -908,7 +912,7 @@ pub fn neodid_recovery_ticket(io: &NeoDidIo<'_>, resolved_payload: &Json) -> Res
 
     let ticket = RecoveryTicket {
         network: network.clone(),
-        aa_contract: aa_contract.clone(),
+        sa_contract: sa_contract.clone(),
         verifier_contract: verifier_contract.clone(),
         account_address: account_address.clone(),
         account_id: account_id.clone(),
@@ -922,7 +926,7 @@ pub fn neodid_recovery_ticket(io: &NeoDidIo<'_>, resolved_payload: &Json) -> Res
     let digest_bytes = build_recovery_digest_bytes(&ticket)?;
     Ok(json!({
         "network": ticket.network,
-        "aa_contract": ticket.aa_contract,
+        "sa_contract": ticket.sa_contract,
         "verifier_contract": ticket.verifier_contract,
         "account_address": ticket.account_address,
         "account_id": ticket.account_id,
@@ -1070,11 +1074,11 @@ mod tests {
     const GOLDEN_ACT_DIGEST: &str =
         "f2f70b124e604b7ac3696ba62382d00b4748607e259ab6b56275ecbaa27c6640";
     const GOLDEN_REC_ACTION_ID_DIGEST: &str =
-        "78cf63a7df260126c76097a71f4d642ba6e4ed4a2a6bf8c8a8006ca2f4e8d00b";
+        "294281119ea317e650bddabf6701a8b86ed55190a828c807b9f90efe9bb1ca81";
     const GOLDEN_REC_NULL: &str =
-        "a9afb6ca26f963a5baaea94f92832bceb20ebba5ce029173d2b7162130d758fd";
+        "83f19181beb7a825010a39351a03a04b1e23ec9573e528cddc95aac8240371a8";
     const GOLDEN_REC_DIGEST: &str =
-        "370fa690c70018e76865aea2c64a9c7c9047c9f1967d9a25a9c4e56a8729f6a8";
+        "93aceb07355041c9dc137732d7c0b943b8bccc0f27f3861a37c6581b8a39f841";
     const GOLDEN_ZK_ACTION_ID_DIGEST: &str =
         "ba9ae2ee36d9ced6d1d848bf8b890a56b658804f48ac15aab21969adbfe1183b";
     const GOLDEN_ZK_NULL: &str = "1d1f3ef311785b4b021f9b4b25ebceffa801478117e25cfcce33812578cb7b7a";
@@ -1420,7 +1424,7 @@ mod tests {
             "provider": "twitter",
             "provider_uid": "user-42",
             "network": "neo_n3",
-            "aa_contract": format!("0x{}", "33".repeat(20)),
+            "sa_contract": format!("0x{}", "33".repeat(20)),
             "account_address": format!("0x{}", "44".repeat(20)),
             "account_id": "acct-1",
             "new_owner": format!("0x{}", "55".repeat(20)),
@@ -1433,7 +1437,7 @@ mod tests {
             &result,
             &[
                 "network",
-                "aa_contract",
+                "sa_contract",
                 "verifier_contract",
                 "account_address",
                 "account_id",
@@ -1450,7 +1454,7 @@ mod tests {
         // Derived action id: sha256 of the \u001f-joined recovery parts.
         assert_eq!(
             result["action_id"],
-            format!("aa_recovery:{GOLDEN_REC_ACTION_ID_DIGEST}")
+            format!("sa_recovery:{GOLDEN_REC_ACTION_ID_DIGEST}")
         );
         assert_eq!(
             result["master_nullifier"],
@@ -1556,7 +1560,7 @@ mod tests {
             "provider": "twitter",
             "provider_uid": "user-42",
             "network": "neo_n3",
-            "aa_contract": format!("0x{}", "33".repeat(20)),
+            "sa_contract": format!("0x{}", "33".repeat(20)),
             "account_id": "acct-1",
             "new_owner": format!("0x{}", "55".repeat(20)),
             "recovery_nonce": "n-1",
@@ -1583,7 +1587,7 @@ mod tests {
             "provider": "okx",
             "provider_uid": "user-42",
             "network": "neo_n3",
-            "aa_contract": format!("0x{}", "33".repeat(20)),
+            "sa_contract": format!("0x{}", "33".repeat(20)),
             "account_id": "acct-1",
             "new_owner": format!("0x{}", "55".repeat(20)),
             "recovery_nonce": "n-1",
@@ -1931,8 +1935,8 @@ mod tests {
         assert_eq!(
             resolve_recovery_action_id(&payload, "n", "0xaa", "acct", "0xbb", "n-1").unwrap(),
             format!(
-                "aa_recovery:{}",
-                sha256_hex("aa_recovery\u{1f}n\u{1f}0xaa\u{1f}acct\u{1f}0xbb\u{1f}n-1".as_bytes())
+                "sa_recovery:{}",
+                sha256_hex("sa_recovery\u{1f}n\u{1f}0xaa\u{1f}acct\u{1f}0xbb\u{1f}n-1".as_bytes())
             )
         );
         let payload = json!({ "zklogin_action_id": "z-explicit" });

@@ -1097,7 +1097,7 @@ mod tests {
                 "success": true,
                 "result": "ok",
                 "error": "",
-                "signature": "aa",
+                "signature": "sa",
                 "fulfillment_digest_hex": "00"
             }),
         )]);
@@ -1147,7 +1147,7 @@ mod tests {
                     "success": true,
                     "result": "ok",
                     "error": "",
-                    "signature": "aa",
+                    "signature": "sa",
                     "fulfillment_digest_hex": enclave_digest("ok")
                 }),
             ),

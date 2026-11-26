@@ -26,7 +26,7 @@ Current Neo N3 anchors:
 | `MorpheusOracle` kernel       | `0xf54d8584ef82315c1800373272ab08ae0db2d5ef` via `oracle.morpheus.neo`                 | `0xf54d8584ef82315c1800373272ab08ae0db2d5ef`           |
 | `OracleCallbackConsumer` opt. | `0xe1226268f2fe08bea67fb29e1c8fda0d7c8e9844`                                           | `0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b`           |
 | `MorpheusDataFeed` module     | `0x03013f49c42a14546c8bbe58f9d434c3517fccab` via `pricefeed.morpheus.neo`              | `0x9bea75cf702f6afc09125aa6d22f082bfd2ee064`           |
-| `AbstractAccount`             | `0x0268a387913b250166ddec032b03332690a1ef78` via `smartwallet.neo` / `aa.morpheus.neo` | `0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2`           |
+| `AbstractAccount`             | `0x0268a387913b250166ddec032b03332690a1ef78` via `smartwallet.neo` / `sa.morpheus.neo` | `0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2`           |
 | `AA Web3AuthVerifier`         | `0xf5c452cd4ba29dcdc47026383568c0d8b38d9272`                                           | `0x1111f5b6b046a964c75d208998c13945ce172e85`           |
 | `AA RecoveryVerifier`         | `0x198b3a9cec9bccc2110d19bd929b10374a9d034d`                                           | `recovery.smartwallet.neo`                             |
 | `NeoDIDRegistry`              | `0xb81f31ea81e279793b30411b82c2e82078b63105` via `neodid.morpheus.neo`                 | unpublished in the shared registry                     |
@@ -36,9 +36,9 @@ Interpretation rules:
 - the `MorpheusOracle` kernel hash is identical on testnet and mainnet; the retired legacy v1 testnet oracle `0x4b882e94ed766807c4fd728768f972e13008ad52` still answers legacy `requestFromCallback` lanes but is not the kernel — never register miniapps against it
 - testnet example/demo contracts may differ from the shared optional callback adapter; always trust `config/networks/*.json` instead of older examples
 - blank / unpublished registry fields mean there is no shared stable publication yet, not that a temporary internal deployment never existed
-- `UnifiedSmartWalletV3` is the canonical AA product/runtime label even if a raw deployed manifest string carries a historical or deployment-specific suffix
-- `smartwallet.neo` is the canonical AA mainnet domain, while `aa.morpheus.neo` is an additional alias to the same clean AA address
-- AA verifier plugin addresses are deployment-specific and should not be inferred from the core AA contract hash
+- `UnifiedSmartWalletV3` is the canonical SA product/runtime label even if a raw deployed manifest string carries a historical or deployment-specific suffix
+- `smartwallet.neo` is the canonical SA mainnet domain, while `sa.morpheus.neo` is an additional alias to the same clean SA address
+- SA verifier plugin addresses are deployment-specific and should not be inferred from the core SA contract hash
 
 Architecture note:
 
@@ -99,9 +99,9 @@ For `neodid_recovery_ticket`, a typical on-chain payload is:
 {
   "provider": "github",
   "network": "neo_n3",
-  "aa_contract": "0x0268a387913b250166ddec032b03332690a1ef78",
+  "sa_contract": "0x0268a387913b250166ddec032b03332690a1ef78",
   "verifier_contract": "0x198b3a9cec9bccc2110d19bd929b10374a9d034d",
-  "account_id": "<aa-account-id>",
+  "account_id": "<sa-account-id>",
   "new_owner": "0x89b05cac00804648c666b47ecb1c57bc185821b7",
   "recovery_nonce": "7",
   "expires_at": "1735689600",
@@ -134,7 +134,7 @@ For large Web3Auth JWT payloads, use the short-reference form instead of embeddi
 - kernel-native miniapp integrations may eventually bypass explicit callback adapters and read from the system inbox directly
 - `target_chain` is currently `neo_n3` in the active supported path
 - confidential payload transport uses `X25519-HKDF-SHA256-AES-256-GCM`
-- `neodid_recovery_ticket` binds the signed ticket to `aa_contract`, `account_id`, `new_owner`, `recovery_nonce`, and `expires_at`
+- `neodid_recovery_ticket` binds the signed ticket to `sa_contract`, `account_id`, `new_owner`, `recovery_nonce`, and `expires_at`
 
 ## Built-in Compute API
 

@@ -1030,7 +1030,7 @@ test('encodeFulfillmentResult emits compact bytes for neodid recovery ticket cal
       new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
       recovery_nonce: '7',
       expires_at: '1735689600',
-      action_id: 'aa_recovery:demo:7',
+      action_id: 'sa_recovery:demo:7',
       master_nullifier: '0x1111111111111111111111111111111111111111111111111111111111111111',
       action_nullifier: '0x2222222222222222222222222222222222222222222222222222222222222222',
       signature: '33'.repeat(64),
@@ -1108,12 +1108,12 @@ test('buildOnchainResultEnvelope preserves neodid recovery ticket fields', () =>
     status: 200,
     body: {
       mode: 'neodid_recovery_ticket',
-      aa_contract: '0xf54d8584ef82315c1800373272ab08ae0db2d5ef',
-      account_id: 'aa-test-01',
+      sa_contract: '0xf54d8584ef82315c1800373272ab08ae0db2d5ef',
+      account_id: 'sa-test-01',
       new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
       recovery_nonce: '7',
       expires_at: '1735689600',
-      action_id: 'aa_recovery:neo_n3:oracle:aa-test-01:new:7',
+      action_id: 'sa_recovery:neo_n3:oracle:sa-test-01:new:7',
       master_nullifier: '0x1111111111111111111111111111111111111111111111111111111111111111',
       action_nullifier: '0x2222222222222222222222222222222222222222222222222222222222222222',
       digest: '0x3333333333333333333333333333333333333333333333333333333333333333',
@@ -1127,7 +1127,7 @@ test('buildOnchainResultEnvelope preserves neodid recovery ticket fields', () =>
   assert.equal(envelope.request_type, 'neodid_recovery_ticket');
   assert.equal(envelope.module_id, 'identity.verify');
   assert.equal(envelope.operation, 'neodid_recovery_ticket');
-  assert.equal(envelope.result.account_id, 'aa-test-01');
+  assert.equal(envelope.result.account_id, 'sa-test-01');
   assert.equal(envelope.result.new_owner, '0x89b05cac00804648c666b47ecb1c57bc185821b7');
   assert.equal(
     envelope.result.action_nullifier,
