@@ -4,16 +4,16 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICES_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKSPACE_ROOT="$(cd "$SERVICES_ROOT/.." && pwd)"
-AA_ROOT="${AA_ROOT:-$WORKSPACE_ROOT/neo-os-aa}"
+SA_ROOT="${SA_ROOT:-$WORKSPACE_ROOT/neo-os-aa}"
 PLATFORM_ROOT="${PLATFORM_ROOT:-${MINIAPPS_ROOT:-$WORKSPACE_ROOT/neo-os-web}}"
 
 run_services=1
-run_aa=1
+run_sa=1
 run_platform=1
 
 usage() {
   cat <<'EOF'
-Usage: scripts/run_workspace_local_validation.sh [--services-only|--aa-only|--platform-only]
+Usage: scripts/run_workspace_local_validation.sh [--services-only|--sa-only|--platform-only]
 
 Runs local validation gates across the NeoOS workspace:
 - neo-os-services
@@ -28,19 +28,19 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --services-only|--oracle-only)
       run_services=1
-      run_aa=0
+      run_sa=0
       run_platform=0
       shift
       ;;
-    --aa-only)
+    --sa-only)
       run_services=0
-      run_aa=1
+      run_sa=1
       run_platform=0
       shift
       ;;
     --platform-only|--miniapps-only)
       run_services=0
-      run_aa=0
+      run_sa=0
       run_platform=1
       shift
       ;;
@@ -62,10 +62,10 @@ if [[ $run_services -eq 1 ]]; then
   (cd "$SERVICES_ROOT" && npm run test:testnet:local-gates)
 fi
 
-if [[ $run_aa -eq 1 ]]; then
+if [[ $run_sa -eq 1 ]]; then
   echo ""
-  echo "=== AA Local Validation ==="
-  (cd "$AA_ROOT" && bash scripts/verify_repo.sh --skip-contract-build --skip-e2e)
+  echo "=== SA Local Validation ==="
+  (cd "$SA_ROOT" && bash scripts/verify_repo.sh --skip-contract-build --skip-e2e)
 fi
 
 if [[ $run_platform -eq 1 ]]; then

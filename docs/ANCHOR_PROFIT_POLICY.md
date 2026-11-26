@@ -73,7 +73,7 @@ block identity; height monotonicity alone does not detect a fork/reorg.
 Contract source reviewed:
 `neo-os-contracts/contracts/platform/PlatformAnchor/PlatformAnchor.Agents.cs`
 and `PlatformAnchor.Query.cs`. `voteAgent(appId, agentId)` takes an integer
-registered agent ID, checks that agent's AA witness and votes its configured
+registered agent ID, checks that agent's SA witness and votes its configured
 candidate. It does not transfer NEO from the previously selected agent.
 The planner's string candidate IDs are not directly usable ABI arguments.
 Production integration must bind candidate public key to a registered active

@@ -28,7 +28,7 @@ const execFileAsync = promisify(execFile);
 const GAS_HASH = '0xd2a4cff31913016155e38e474a2c06d08be276cf';
 const EXAMPLE_BUILD_DIR = path.resolve(repoRoot, 'examples/build/n3');
 const EXAMPLE_CONSUMER_ARTIFACT = 'UserConsumerN3OracleExample';
-const AA_REPO_ROOT = path.resolve(repoRoot, '..', 'neo-os-aa');
+const SA_REPO_ROOT = path.resolve(repoRoot, '..', 'neo-os-aa');
 const RECOVERY_SOURCE_REF = '9cb7cca:contracts/recovery/MorpheusSocialRecoveryVerifier.Fixed.cs';
 const RECOVERY_CSPROJ_REF = '9cb7cca:contracts/recovery/MorpheusSocialRecoveryVerifier.csproj';
 const REMOTE_COMMAND_TIMEOUT_MS = Math.max(
@@ -188,10 +188,10 @@ async function compileRecoveryVerifier() {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'morpheus-recovery-verifier-'));
   const outDir = path.join(tempDir, 'out');
   await fs.mkdir(outDir, { recursive: true });
-  const source = await execFileAsync('git', ['-C', AA_REPO_ROOT, 'show', RECOVERY_SOURCE_REF], {
+  const source = await execFileAsync('git', ['-C', SA_REPO_ROOT, 'show', RECOVERY_SOURCE_REF], {
     maxBuffer: 10 * 1024 * 1024,
   });
-  const csproj = await execFileAsync('git', ['-C', AA_REPO_ROOT, 'show', RECOVERY_CSPROJ_REF], {
+  const csproj = await execFileAsync('git', ['-C', SA_REPO_ROOT, 'show', RECOVERY_CSPROJ_REF], {
     maxBuffer: 10 * 1024 * 1024,
   });
   await fs.writeFile(path.join(tempDir, 'MorpheusSocialRecoveryVerifier.Fixed.cs'), source.stdout);
@@ -274,7 +274,7 @@ function shellQuote(value) {
 async function runRemoteCommand(command, { appId, phalaApiToken }) {
   const phalaCli = resolvePhalaCliInvocation();
   logValidationStep('remote_command', {
-    script: 'test-n3-aa-recovery-cross-account-boundary',
+    script: 'test-n3-sa-recovery-cross-account-boundary',
     app_id: appId,
     timeout_ms: REMOTE_COMMAND_TIMEOUT_MS,
     command_preview: command.slice(0, 120),
@@ -513,7 +513,7 @@ function creditProtectedHooks({
 
 function computeRecoveryActionId({
   network,
-  aaContract,
+  saContract,
   accountIdRaw,
   newOwner,
   recoveryNonceText,
@@ -523,7 +523,7 @@ function computeRecoveryActionId({
       Buffer.concat([
         Buffer.from(network, 'utf8'),
         Buffer.from([0x1f]),
-        Buffer.from(aaContract.replace(/^0x/i, ''), 'hex'),
+        Buffer.from(saContract.replace(/^0x/i, ''), 'hex'),
         Buffer.from([0x1f]),
         Buffer.from(accountIdRaw.replace(/^0x/i, ''), 'hex'),
         Buffer.from([0x1f]),
@@ -537,7 +537,7 @@ function computeRecoveryActionId({
 }
 
 async function main() {
-  logValidationStep('boot', { script: 'test-n3-aa-recovery-cross-account-boundary' });
+  logValidationStep('boot', { script: 'test-n3-sa-recovery-cross-account-boundary' });
   await loadExampleEnv();
   const deployment = (await readDeploymentRegistry('testnet')).neo_n3 || {};
   const rpcUrl = trimString(deployment.rpc_url || 'https://testnet1.neo.coz.io:443');
@@ -545,8 +545,8 @@ async function main() {
   const signerWif = resolveNeoN3SignerWif('testnet');
   const oracleHash = normalizeHash160(deployment.oracle_hash || '');
   const consumerHash = normalizeHash160(deployment.example_consumer_hash || '');
-  const aaCoreHash = trimString(
-    process.env.AA_CORE_HASH_TESTNET || '0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2'
+  const saCoreHash = trimString(
+    process.env.SA_CORE_HASH_TESTNET || '0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2'
   );
   const phalaApiToken = trimString(
     process.env.PHALA_API_TOKEN || process.env.PHALA_SHARED_SECRET || ''
@@ -572,14 +572,14 @@ async function main() {
     rpc_url: rpcUrl,
     oracle_hash: oracleHash,
     consumer_hash: consumerHash,
-    aa_core_hash: aaCoreHash,
+    sa_core_hash: saCoreHash,
     phala_app_id: phalaAppId,
   });
 
   const account = new wallet.Account(signerWif);
   const rpcClient = new neoRpc.RPCClient(rpcUrl);
   const requesterHash = `0x${account.scriptHash}`;
-  const providerUid = `aa-recovery-cross-account-${Date.now()}`;
+  const providerUid = `sa-recovery-cross-account-${Date.now()}`;
   const consumer = new experimental.SmartContract(consumerHash, {
     rpcAddress: rpcUrl,
     networkMagic,
@@ -626,27 +626,27 @@ async function main() {
       compiled.outDir
     );
     const ownerHash = requesterHash;
-    const accountIdA = 'aa-social-recovery-cross-a';
-    const accountIdB = 'aa-social-recovery-cross-b';
+    const accountIdA = 'sa-social-recovery-cross-a';
+    const accountIdB = 'sa-social-recovery-cross-b';
     const accountIdRawA = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_ACCOUNT_ID_RAW_A || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_ACCOUNT_ID_RAW_A || `0x${new wallet.Account().scriptHash}`
     );
     const accountIdRawB = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_ACCOUNT_ID_RAW_B || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_ACCOUNT_ID_RAW_B || `0x${new wallet.Account().scriptHash}`
     );
     const accountAddressA = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_ACCOUNT_A || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_ACCOUNT_A || `0x${new wallet.Account().scriptHash}`
     );
     const accountAddressB = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_ACCOUNT_B || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_ACCOUNT_B || `0x${new wallet.Account().scriptHash}`
     );
     const newOwnerA = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_NEW_OWNER_A || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_NEW_OWNER_A || `0x${new wallet.Account().scriptHash}`
     );
     const newOwnerB = normalizeHash160(
-      process.env.AA_RECOVERY_BOUNDARY_NEW_OWNER_B || `0x${new wallet.Account().scriptHash}`
+      process.env.SA_RECOVERY_BOUNDARY_NEW_OWNER_B || `0x${new wallet.Account().scriptHash}`
     );
-    const aaCoreHashInternal = toNeoInternalHex(aaCoreHash);
+    const saCoreHashInternal = toNeoInternalHex(saCoreHash);
     const verifierHashInternal = toNeoInternalHex(verifier.hash);
     const accountAddressAInternal = toNeoInternalHex(accountAddressA);
     const accountAddressBInternal = toNeoInternalHex(accountAddressB);
@@ -669,7 +669,7 @@ async function main() {
       sc.ContractParam.string(accountIdText),
       sc.ContractParam.string('neo_n3'),
       sc.ContractParam.hash160(ownerHash),
-      sc.ContractParam.hash160(aaCoreHash),
+      sc.ContractParam.hash160(saCoreHash),
       sc.ContractParam.hash160(accountAddress),
       sc.ContractParam.hash160(oracleHash),
       sc.ContractParam.array(hexByteArrayParam(bind.master_nullifier)),
@@ -695,7 +695,7 @@ async function main() {
     const accountIdRawBInternal = toNeoInternalHex(accountIdRawB);
     const recoveryActionIdA = computeRecoveryActionId({
       network: 'neo_n3',
-      aaContract: aaCoreHashInternal,
+      saContract: saCoreHashInternal,
       accountIdRaw: accountIdRawAInternal,
       newOwner: newOwnerAInternal,
       recoveryNonceText,
@@ -705,7 +705,7 @@ async function main() {
       provider: 'github',
       provider_uid: providerUid,
       network: 'neo_n3',
-      aa_contract: aaCoreHashInternal,
+      aa_contract: saCoreHashInternal,
       account_id_raw: accountIdRawAInternal,
       verifier_contract: verifierHashInternal,
       account_address: accountAddressAInternal,
@@ -759,7 +759,7 @@ async function main() {
 
     const recoveryActionIdB = computeRecoveryActionId({
       network: 'neo_n3',
-      aaContract: aaCoreHashInternal,
+      saContract: saCoreHashInternal,
       accountIdRaw: accountIdRawBInternal,
       newOwner: newOwnerAInternal,
       recoveryNonceText,
@@ -804,7 +804,7 @@ async function main() {
       network_magic: networkMagic,
       oracle_hash: oracleHash,
       callback_consumer_hash: consumerHash,
-      aa_core_hash: aaCoreHash,
+      sa_core_hash: saCoreHash,
       recovery_verifier_hash: verifier.hash,
       requester_hash: requesterHash,
       fee_status: feeStatus,
@@ -837,7 +837,7 @@ async function main() {
     };
 
     const markdownReport = [
-      '# N3 AA Recovery Cross-Account Boundary',
+      '# N3 SA Recovery Cross-Account Boundary',
       '',
       `Date: ${generatedAt}`,
       '',
@@ -864,7 +864,7 @@ async function main() {
       .join('\n');
 
     const artifacts = await writeValidationArtifacts({
-      baseName: 'n3-aa-recovery-cross-account-boundary',
+      baseName: 'n3-sa-recovery-cross-account-boundary',
       network: 'testnet',
       generatedAt,
       jsonReport,
@@ -893,9 +893,9 @@ main().catch((error) => {
   const message = error?.stack || error?.message || String(error);
   if (/spawn phala ENOENT/i.test(message)) {
     writeSkippedValidationArtifacts({
-      baseName: 'n3-aa-recovery-cross-account-boundary',
+      baseName: 'n3-sa-recovery-cross-account-boundary',
       network: 'testnet',
-      title: 'N3 AA Recovery Cross-Account Boundary',
+      title: 'N3 SA Recovery Cross-Account Boundary',
       reason: 'phala-cli-not-installed',
       details: { error: message },
     })

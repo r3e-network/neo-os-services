@@ -395,11 +395,11 @@ const wif = resolveNeoN3SignerWif(network);
 const consumerHash = resolveNeoN3ConsumerHash(network, deployment);
 const oracleHash = resolveNeoN3OracleHash(network, deployment);
 const callbackTimeoutMs = Number(process.env.EXAMPLE_CALLBACK_TIMEOUT_MS || 180000);
-const aaContractHash = normalizeHash160(
-  process.env.AA_TESTNET_HASH || '0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2'
+const saContractHash = normalizeHash160(
+  process.env.SA_TESTNET_HASH || '0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2'
 );
-const aaVerifierHash = normalizeHash160(
-  process.env.AA_RECOVERY_VERIFIER_TESTNET_HASH || '0x11d1012e071fac7fd75569981ac44da097913a84'
+const saVerifierHash = normalizeHash160(
+  process.env.SA_RECOVERY_VERIFIER_TESTNET_HASH || '0x11d1012e071fac7fd75569981ac44da097913a84'
 );
 const vaultAccount = normalizeHash160(
   process.env.NEODID_TEST_VAULT_ACCOUNT ||
@@ -418,17 +418,17 @@ const newOwnerB = normalizeHash160(
   process.env.NEODID_TEST_NEW_OWNER_B || `0x${new wallet.Account().scriptHash}`
 );
 const recoveryAccountIdA = trimString(
-  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_A || `aa-recovery-${Date.now()}-a`
+  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_A || `sa-recovery-${Date.now()}-a`
 );
 const recoveryAccountIdB = trimString(
-  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_B || `aa-recovery-${Date.now()}-b`
+  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_B || `sa-recovery-${Date.now()}-b`
 );
 const recoveryAccountIdC = trimString(
-  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_C || `aa-recovery-${Date.now()}-c`
+  process.env.NEODID_TEST_RECOVERY_ACCOUNT_ID_C || `sa-recovery-${Date.now()}-c`
 );
 
-// This ticket matrix uses the disposable accounts as synthetic AA context; the
-// separate AA boundary probe registers real AA raw IDs and proxy addresses.
+// This ticket matrix uses the disposable accounts as synthetic SA context; the
+// separate SA boundary probe registers real SA raw IDs and proxy addresses.
 const recoveryAccountAddressA = normalizeHash160(
   process.env.NEODID_TEST_RECOVERY_ACCOUNT_ADDRESS_A ||
     `0x${Buffer.from(disposableAccountA.slice(2), 'hex').reverse().toString('hex')}`
@@ -557,8 +557,8 @@ const recoveryPayloadA = {
   provider: 'github',
   provider_uid: 'alice-gh-001',
   network: 'neo_n3',
-  aa_contract: aaContractHash,
-  verifier_contract: aaVerifierHash,
+  aa_contract: saContractHash,
+  verifier_contract: saVerifierHash,
   account_address: recoveryAccountAddressA,
   account_id_raw: recoveryAccountIdRawA,
   account_id: recoveryAccountIdA,
@@ -571,8 +571,8 @@ const recoveryPayloadB = {
   provider: 'github',
   provider_uid: 'alice-gh-001',
   network: 'neo_n3',
-  aa_contract: aaContractHash,
-  verifier_contract: aaVerifierHash,
+  aa_contract: saContractHash,
+  verifier_contract: saVerifierHash,
   account_address: recoveryAccountAddressB,
   account_id_raw: recoveryAccountIdRawB,
   account_id: recoveryAccountIdB,
@@ -585,8 +585,8 @@ const recoveryFailurePayload = {
   provider: 'github',
   provider_uid: 'alice-gh-001',
   network: 'neo_n3',
-  aa_contract: aaContractHash,
-  verifier_contract: aaVerifierHash,
+  aa_contract: saContractHash,
+  verifier_contract: saVerifierHash,
   account_id: recoveryAccountIdC,
   recovery_nonce: '9',
   expires_at: '1893456000000',
@@ -698,7 +698,7 @@ const recoveryCaseA = await submitCase({
     const result = resultBody(callback);
     assertCondition(result.mode === 'neodid_recovery_ticket', 'recovery A mode mismatch');
     assertCondition(
-      result.aa_contract?.toLowerCase() === aaContractHash.toLowerCase(),
+      result.aa_contract?.toLowerCase() === saContractHash.toLowerCase(),
       'recovery A aa_contract mismatch'
     );
     assertCondition(
@@ -779,8 +779,8 @@ const report = {
   callback_consumer_hash: consumerHash,
   callback_consumer_hash_resolved: resolvedConsumerHash,
   fee_status: feeStatus,
-  aa_contract_hash: aaContractHash,
-  aa_verifier_hash: aaVerifierHash,
+  sa_contract_hash: saContractHash,
+  sa_verifier_hash: saVerifierHash,
   cases,
 };
 
@@ -799,8 +799,8 @@ const markdown = [
     callback_consumer_hash: consumerHash,
     account_address: account.address,
     fee_status: feeStatus,
-    aa_contract_hash: aaContractHash,
-    aa_verifier_hash: aaVerifierHash,
+    sa_contract_hash: saContractHash,
+    sa_verifier_hash: saVerifierHash,
     encrypted_bind_ciphertext: summarizeCiphertext(bindEncryptedPayload.encrypted_params),
   }),
   ``,

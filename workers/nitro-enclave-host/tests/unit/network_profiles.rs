@@ -185,7 +185,7 @@ fn every_supported_payload_alias_is_bound_but_recovery_chain_family_is_not_a_net
 }
 
 #[test]
-fn aa_v3_network_text_does_not_select_or_bypass_the_deployment_context() {
+fn sa_v3_network_text_does_not_select_or_bypass_the_deployment_context() {
     let headers = http::HeaderMap::new();
     for (route, callback_encoding) in [
         ("/neodid/action-ticket", "neo_n3_action_v3"),
@@ -237,7 +237,7 @@ fn aa_v3_network_text_does_not_select_or_bypass_the_deployment_context() {
 }
 
 #[test]
-fn aa_v4_opaque_network_preserves_all_deployment_assertions() {
+fn sa_v4_opaque_network_preserves_all_deployment_assertions() {
     for deployment in ["mainnet", "testnet"] {
         for encoding_key in ["callback_encoding", "result_encoding"] {
             let payload = serde_json::json!({

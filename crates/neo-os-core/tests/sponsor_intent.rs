@@ -17,7 +17,7 @@ use neo_os_core::sponsor_intent::{
 };
 
 /// Display-order script hashes (`0x…` 40-hex form), the order the public API uses.
-const AA_CONTRACT: [u8; 20] = [
+const SA_CONTRACT: [u8; 20] = [
     0x03, 0x01, 0x3f, 0x49, 0xc4, 0x2a, 0x14, 0x54, 0x6c, 0x8b, 0xbe, 0x58, 0xf9, 0xd4, 0x34, 0xc3,
     0x51, 0x7f, 0xcc, 0xab,
 ];
@@ -114,13 +114,13 @@ fn execute_sponsored_args(reimbursement: i64) -> Vec<ContractParam> {
 }
 
 fn register_account_script() -> Vec<u8> {
-    create_invoke_script(&AA_CONTRACT, "registerAccount", &register_account_args())
+    create_invoke_script(&SA_CONTRACT, "registerAccount", &register_account_args())
         .expect("valid registerAccount fixture")
 }
 
 fn execute_sponsored_script(reimbursement: i64) -> Vec<u8> {
     create_invoke_script(
-        &AA_CONTRACT,
+        &SA_CONTRACT,
         "executeSponsoredUserOp",
         &execute_sponsored_args(reimbursement),
     )
@@ -159,7 +159,7 @@ fn code_of(result: Result<SponsorableIntent, SponsorIntentError>) -> SponsorInte
 fn empty_script_is_refused() {
     let code = code_of(validate_sponsorable_intent(&request(
         b"",
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -173,7 +173,7 @@ fn a_push_only_script_is_refused_as_undecodable() {
     let script = vec![0x0c, 0x05, b'h', b'e', b'l', b'l', b'o'];
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -188,7 +188,7 @@ fn two_contract_calls_in_one_script_are_refused() {
     script.extend_from_slice(&once);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -203,7 +203,7 @@ fn trailing_opcodes_after_the_call_are_refused() {
     script.push(0xff);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -218,7 +218,7 @@ fn a_leftover_stack_item_before_the_call_is_refused() {
     script.extend_from_slice(&register_account_script());
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -234,7 +234,7 @@ fn a_non_contract_call_syscall_is_refused() {
     script[len - 4..].copy_from_slice(&[0x56, 0xe7, 0xb3, 0x27]);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -249,7 +249,7 @@ fn an_unsupported_opcode_is_refused_rather_than_guessed() {
     script.extend_from_slice(&register_account_script());
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -258,11 +258,11 @@ fn an_unsupported_opcode_is_refused_rather_than_guessed() {
 
 #[test]
 fn the_plural_spelling_register_accounts_is_refused() {
-    let script = create_invoke_script(&AA_CONTRACT, "registerAccounts", &register_account_args())
+    let script = create_invoke_script(&SA_CONTRACT, "registerAccounts", &register_account_args())
         .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -279,11 +279,11 @@ fn the_plural_spelling_execute_sponsored_user_ops_is_refused() {
         hash_param(&SPONSOR),
         ContractParam::Integer(1),
     ];
-    let script = create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOps", &args)
+    let script = create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOps", &args)
         .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -292,11 +292,11 @@ fn the_plural_spelling_execute_sponsored_user_ops_is_refused() {
 
 #[test]
 fn an_unrelated_method_is_refused() {
-    let script = create_invoke_script(&AA_CONTRACT, "updateVerifier", &register_account_args())
+    let script = create_invoke_script(&SA_CONTRACT, "updateVerifier", &register_account_args())
         .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -308,10 +308,10 @@ fn register_account_with_five_arguments_is_refused() {
     let mut args = register_account_args();
     args.pop();
     let script =
-        create_invoke_script(&AA_CONTRACT, "registerAccount", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "registerAccount", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -323,10 +323,10 @@ fn register_account_with_seven_arguments_is_refused() {
     let mut args = register_account_args();
     args.push(ContractParam::Integer(0));
     let script =
-        create_invoke_script(&AA_CONTRACT, "registerAccount", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "registerAccount", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -338,10 +338,10 @@ fn execute_sponsored_user_op_with_six_arguments_is_refused() {
     let mut args = execute_sponsored_args(1);
     args.push(ContractParam::Integer(0));
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -353,10 +353,10 @@ fn a_hash160_slot_that_is_not_a_twenty_byte_string_is_refused() {
     let mut args = register_account_args();
     args[0] = ContractParam::String("not-a-hash".to_string());
     let script =
-        create_invoke_script(&AA_CONTRACT, "registerAccount", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "registerAccount", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -368,10 +368,10 @@ fn a_nineteen_byte_hash160_slot_is_refused() {
     let mut args = register_account_args();
     args[0] = ContractParam::HexBytes("11111111111111111111111111111111111111".to_string());
     let script =
-        create_invoke_script(&AA_CONTRACT, "registerAccount", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "registerAccount", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -383,10 +383,10 @@ fn an_integer_slot_pushed_as_a_byte_string_is_refused() {
     let mut args = register_account_args();
     args[5] = ContractParam::HexBytes("400e".to_string());
     let script =
-        create_invoke_script(&AA_CONTRACT, "registerAccount", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "registerAccount", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -398,10 +398,10 @@ fn a_user_operation_that_is_not_an_array_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::String("not-an-op".to_string());
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -418,10 +418,10 @@ fn a_user_operation_with_five_fields_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -438,10 +438,10 @@ fn a_user_operation_with_seven_fields_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -460,10 +460,10 @@ fn a_zero_downstream_target_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -482,10 +482,10 @@ fn an_empty_downstream_method_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -505,10 +505,10 @@ fn a_downstream_method_longer_than_the_contract_bound_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -528,10 +528,10 @@ fn downstream_args_beyond_the_contract_cardinality_bound_are_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -550,10 +550,10 @@ fn a_negative_nonce_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -572,10 +572,10 @@ fn a_negative_deadline_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -595,10 +595,10 @@ fn a_signature_beyond_the_contract_bound_is_refused() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -611,7 +611,7 @@ fn a_zero_reimbursement_is_refused() {
     let script = execute_sponsored_script(0);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -623,7 +623,7 @@ fn a_negative_reimbursement_is_refused() {
     let script = execute_sponsored_script(-5);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -640,7 +640,7 @@ fn register_account_at_another_contract_is_refused() {
         .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -658,7 +658,7 @@ fn execute_sponsored_user_op_at_another_contract_is_refused() {
     .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -673,7 +673,7 @@ fn the_target_check_precedes_the_fee_check() {
         .expect("valid fixture");
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         1,
         1_000_000,
     )));
@@ -689,7 +689,7 @@ fn a_reimbursement_alone_above_the_ceiling_is_refused() {
     let script = execute_sponsored_script(2_000_000);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         1_000_000,
         1_000,
     )));
@@ -702,7 +702,7 @@ fn a_transaction_fee_alone_above_the_ceiling_is_refused() {
     let script = execute_sponsored_script(1_000);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         1_000_000,
         2_000_000,
     )));
@@ -715,7 +715,7 @@ fn a_sum_above_the_ceiling_is_refused_even_when_neither_part_is() {
     let script = execute_sponsored_script(600_000);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         1_000_000,
         600_000,
     )));
@@ -729,7 +729,7 @@ fn a_register_account_fee_above_the_ceiling_is_refused() {
     let script = register_account_script();
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         1_000_000,
         1_000_001,
     )));
@@ -743,7 +743,7 @@ fn a_reimbursement_beyond_the_ceiling_domain_is_refused_as_over_ceiling() {
     let script = execute_sponsored_script(i64::MAX);
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         CEILING,
         1_000,
     )));
@@ -755,7 +755,7 @@ fn a_zero_ceiling_is_refused_as_invalid() {
     let script = register_account_script();
     let code = code_of(validate_sponsorable_intent(&request(
         &script,
-        AA_CONTRACT,
+        SA_CONTRACT,
         0,
         0,
     )));
@@ -766,7 +766,7 @@ fn a_zero_ceiling_is_refused_as_invalid() {
 #[test]
 fn a_fee_exactly_at_the_ceiling_is_accepted() {
     let script = register_account_script();
-    let intent = validate_sponsorable_intent(&request(&script, AA_CONTRACT, 1_000_000, 1_000_000))
+    let intent = validate_sponsorable_intent(&request(&script, SA_CONTRACT, 1_000_000, 1_000_000))
         .expect("exactly at the ceiling must be accepted");
     assert_eq!(intent.sponsor_fee_units, 1_000_000);
 }
@@ -774,7 +774,7 @@ fn a_fee_exactly_at_the_ceiling_is_accepted() {
 #[test]
 fn a_fee_one_datoshi_under_the_ceiling_is_accepted() {
     let script = execute_sponsored_script(400_000);
-    let intent = validate_sponsorable_intent(&request(&script, AA_CONTRACT, 1_000_000, 599_999))
+    let intent = validate_sponsorable_intent(&request(&script, SA_CONTRACT, 1_000_000, 599_999))
         .expect("one datoshi under the ceiling must be accepted");
     assert_eq!(intent.sponsor_fee_units, 999_999);
 }
@@ -827,11 +827,11 @@ fn the_refusal_code_table_is_frozen() {
 #[test]
 fn a_register_account_intent_is_accepted_and_derives_its_facts() {
     let script = register_account_script();
-    let intent = validate_sponsorable_intent(&request(&script, AA_CONTRACT, CEILING, 7_500))
+    let intent = validate_sponsorable_intent(&request(&script, SA_CONTRACT, CEILING, 7_500))
         .expect("a canonical registerAccount must be accepted");
     assert_eq!(intent.method, SponsorableMethod::RegisterAccount);
     assert_eq!(intent.method.as_str(), "registerAccount");
-    assert_eq!(intent.target, AA_CONTRACT);
+    assert_eq!(intent.target, SA_CONTRACT);
     assert_eq!(intent.account_id, ACCOUNT);
     assert_eq!(intent.downstream_target, None);
     assert_eq!(intent.downstream_method, None);
@@ -843,11 +843,11 @@ fn a_register_account_intent_is_accepted_and_derives_its_facts() {
 #[test]
 fn an_execute_sponsored_user_op_intent_is_accepted_and_derives_its_facts() {
     let script = execute_sponsored_script(250_000);
-    let intent = validate_sponsorable_intent(&request(&script, AA_CONTRACT, CEILING, 7_500))
+    let intent = validate_sponsorable_intent(&request(&script, SA_CONTRACT, CEILING, 7_500))
         .expect("a canonical executeSponsoredUserOp must be accepted");
     assert_eq!(intent.method, SponsorableMethod::ExecuteSponsoredUserOp);
     assert_eq!(intent.method.as_str(), "executeSponsoredUserOp");
-    assert_eq!(intent.target, AA_CONTRACT);
+    assert_eq!(intent.target, SA_CONTRACT);
     assert_eq!(intent.account_id, ACCOUNT);
     assert_eq!(intent.downstream_target, Some(DOWNSTREAM));
     assert_eq!(intent.downstream_method.as_deref(), Some("transfer"));
@@ -874,7 +874,7 @@ fn a_sponsored_user_op_may_target_any_well_formed_downstream_contract() {
     // the paymaster allow-list and the signer policy, not this validator.
     let op = match good_user_op() {
         ContractParam::Array(mut fields) => {
-            fields[0] = hash_param(&AA_CONTRACT);
+            fields[0] = hash_param(&SA_CONTRACT);
             fields[1] = ContractParam::String("vote_on_proposal".to_string());
             fields
         }
@@ -883,10 +883,10 @@ fn a_sponsored_user_op_may_target_any_well_formed_downstream_contract() {
     let mut args = execute_sponsored_args(1);
     args[1] = ContractParam::Array(op);
     let script =
-        create_invoke_script(&AA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
-    let intent = validate_sponsorable_intent(&request(&script, AA_CONTRACT, CEILING, 1_000))
+        create_invoke_script(&SA_CONTRACT, "executeSponsoredUserOp", &args).expect("valid fixture");
+    let intent = validate_sponsorable_intent(&request(&script, SA_CONTRACT, CEILING, 1_000))
         .expect("a well-formed downstream call must be accepted");
-    assert_eq!(intent.downstream_target, Some(AA_CONTRACT));
+    assert_eq!(intent.downstream_target, Some(SA_CONTRACT));
     assert_eq!(
         intent.downstream_method.as_deref(),
         Some("vote_on_proposal")
@@ -900,12 +900,12 @@ fn a_sponsored_user_op_may_target_any_well_formed_downstream_contract() {
 #[test]
 fn every_refusal_is_an_error_never_a_flagged_success() {
     let cases: Vec<(Vec<u8>, [u8; 20], u64, u64)> = vec![
-        (vec![], AA_CONTRACT, CEILING, 1),
-        (vec![0x0c, 0x00], AA_CONTRACT, CEILING, 1),
+        (vec![], SA_CONTRACT, CEILING, 1),
+        (vec![0x0c, 0x00], SA_CONTRACT, CEILING, 1),
         (register_account_script(), OTHER_CONTRACT, CEILING, 1),
-        (register_account_script(), AA_CONTRACT, CEILING, u64::MAX),
-        (execute_sponsored_script(0), AA_CONTRACT, CEILING, 1),
-        (register_account_script(), AA_CONTRACT, 0, 0),
+        (register_account_script(), SA_CONTRACT, CEILING, u64::MAX),
+        (execute_sponsored_script(0), SA_CONTRACT, CEILING, 1),
+        (register_account_script(), SA_CONTRACT, 0, 0),
     ];
     for (script, contract, ceiling, fee) in cases {
         let result = validate_sponsorable_intent(&request(&script, contract, ceiling, fee));
@@ -922,9 +922,9 @@ fn refusals_are_reproducible() {
     let script = create_invoke_script(&OTHER_CONTRACT, "registerAccount", &register_account_args())
         .expect("valid fixture");
     let first =
-        validate_sponsorable_intent(&request(&script, AA_CONTRACT, CEILING, 1)).unwrap_err();
+        validate_sponsorable_intent(&request(&script, SA_CONTRACT, CEILING, 1)).unwrap_err();
     let second =
-        validate_sponsorable_intent(&request(&script, AA_CONTRACT, CEILING, 1)).unwrap_err();
+        validate_sponsorable_intent(&request(&script, SA_CONTRACT, CEILING, 1)).unwrap_err();
     assert_eq!(first, second);
     assert_eq!(first.to_string(), second.to_string());
     assert!(first.to_string().starts_with("SPONSOR_INTENT_WRONG_TARGET"));
@@ -971,7 +971,7 @@ fn the_fee_the_validator_prices_is_read_from_the_envelope() {
 
     let accepted = validate_sponsorable_intent(&SponsorIntentRequest {
         script: &parsed.script,
-        sponsorable_contract: AA_CONTRACT,
+        sponsorable_contract: SA_CONTRACT,
         fee_ceiling_units: CEILING,
         transaction_fee_units: measured,
     })
@@ -991,7 +991,7 @@ fn a_sponsored_operation_prices_the_envelope_fee_plus_the_script_claim() {
 
     let accepted = validate_sponsorable_intent(&SponsorIntentRequest {
         script: &parsed.script,
-        sponsorable_contract: AA_CONTRACT,
+        sponsorable_contract: SA_CONTRACT,
         fee_ceiling_units: CEILING,
         transaction_fee_units: measured,
     })
@@ -1012,7 +1012,7 @@ fn an_envelope_whose_measured_fee_exceeds_the_ceiling_is_refused() {
 
     let refused = validate_sponsorable_intent(&SponsorIntentRequest {
         script: &parsed.script,
-        sponsorable_contract: AA_CONTRACT,
+        sponsorable_contract: SA_CONTRACT,
         fee_ceiling_units: CEILING,
         transaction_fee_units: measured,
     })
@@ -1030,7 +1030,7 @@ fn the_script_the_validator_sees_is_the_one_inside_the_envelope() {
 
     let accepted = validate_sponsorable_intent(&SponsorIntentRequest {
         script: &parsed.script,
-        sponsorable_contract: AA_CONTRACT,
+        sponsorable_contract: SA_CONTRACT,
         fee_ceiling_units: CEILING,
         transaction_fee_units: parsed.transaction_fee_units().expect("fee fits"),
     })

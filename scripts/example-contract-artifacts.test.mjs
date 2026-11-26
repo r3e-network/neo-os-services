@@ -113,9 +113,9 @@ test('fulfillment replay validation uses current MiniApp registration model', ()
   assert.doesNotMatch(script, /'addAllowedCallback'/);
 });
 
-test('AA callback replay validation uses current MiniApp registration model', () => {
+test('SA callback replay validation uses current MiniApp registration model', () => {
   const script = fs.readFileSync(
-    path.join(repoRoot, 'examples/scripts/test-n3-aa-callback-replay-boundary.mjs'),
+    path.join(repoRoot, 'examples/scripts/test-n3-sa-callback-replay-boundary.mjs'),
     'utf8'
   );
 
@@ -130,9 +130,9 @@ test('AA callback replay validation uses current MiniApp registration model', ()
   assert.doesNotMatch(script, /'addAllowedCallback'/);
 });
 
-test('AA session oracle boundary uses deployed registered consumer and bound account ids', () => {
+test('SA session oracle boundary uses deployed registered consumer and bound account ids', () => {
   const script = fs.readFileSync(
-    path.join(repoRoot, 'examples/scripts/test-n3-aa-session-oracle-boundary.mjs'),
+    path.join(repoRoot, 'examples/scripts/test-n3-sa-session-oracle-boundary.mjs'),
     'utf8'
   );
 

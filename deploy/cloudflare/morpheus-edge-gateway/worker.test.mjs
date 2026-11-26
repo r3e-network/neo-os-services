@@ -259,7 +259,7 @@ test('edge gateway returns 503 for retired raw runtime routes even with a truste
   );
 
   // The trusted token passes the auth gate, but raw runtime routes (keys/derived,
-  // compute, AA) require the retired runtime and are not mapped to the apps/web API
+  // compute, SA) require the retired runtime and are not mapped to the apps/web API
   // -> clean 503, never proxied.
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'runtime_route_unavailable');

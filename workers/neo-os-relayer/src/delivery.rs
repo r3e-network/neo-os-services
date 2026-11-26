@@ -2069,7 +2069,7 @@ mod tests {
             result_bytes_base64: String::new(),
             result_bytes_hex: String::new(),
             error: String::new(),
-            signature: "aa".into(),
+            signature: "sa".into(),
             public_key: "bb".into(),
         };
         let mut old = serde_json::to_value(prepared.clone()).unwrap();
@@ -2151,7 +2151,7 @@ mod tests {
                 "success": true,
                 "result": "ok",
                 "error": "",
-                "signature": "aa",
+                "signature": "sa",
                 "fulfillment_digest_hex": digest,
             }),
         )]);
@@ -2183,7 +2183,7 @@ mod tests {
                 "success": true,
                 "result": "ok",
                 "error": "",
-                "signature": "aa",
+                "signature": "sa",
                 "fulfillment_digest_hex": "00"
             }),
         )]);
@@ -2247,7 +2247,7 @@ mod tests {
                     "success": true,
                     "result": "ok",
                     "error": "",
-                    "signature": "aa",
+                    "signature": "sa",
                     // SVC-E-4: the enclave names the verifier key it signed
                     // with, and the relayer pins it against custody.
                     "public_key": VERIFIER_PUBLIC_KEY,
@@ -2349,7 +2349,7 @@ mod tests {
                     "success": true,
                     "result": "ok",
                     "error": "",
-                    "signature": "aa",
+                    "signature": "sa",
                     "public_key": UPDATER_PUBLIC_KEY,
                     "fulfillment_digest_hex": enclave_digest("ok")
                 }),
@@ -2406,7 +2406,7 @@ mod tests {
                     "success": true,
                     "result": "ok",
                     "error": "",
-                    "signature": "aa",
+                    "signature": "sa",
                     "fulfillment_digest_hex": enclave_digest("ok")
                 }),
             ),

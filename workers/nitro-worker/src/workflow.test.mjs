@@ -576,7 +576,7 @@ test('workflow: POST /paymaster/authorize evaluates policy', async () => {
   assert.ok(body.output_hash);
 });
 
-test('workflow: paymaster refuses a cleartext AA policy RPC before any read', async () => {
+test('workflow: paymaster refuses a cleartext SA policy RPC before any read', async () => {
   process.env.MORPHEUS_PAYMASTER_TESTNET_ENABLED = 'true';
   process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'test-policy';
   process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH = `0x${'11'.repeat(20)}`;
@@ -585,7 +585,7 @@ test('workflow: paymaster refuses a cleartext AA policy RPC before any read', as
   let fetches = 0;
   global.fetch = async () => {
     fetches += 1;
-    throw new Error('the AA policy read must not reach the network');
+    throw new Error('the SA policy read must not reach the network');
   };
   const res = await post('/paymaster/authorize', {
     account_id: '0x1234567890abcdef1234567890abcdef12345678',

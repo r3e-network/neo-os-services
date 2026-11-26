@@ -6,7 +6,7 @@ Morpheus Paymaster is a policy-gated sponsorship service exposed by the Oracle r
 
 - `POST /paymaster/authorize`
 
-It is intended to sponsor pre-approved Neo N3 Abstract Account operations without exposing a global open faucet.
+It is intended to sponsor pre-approved Neo N3 Smart Account operations without exposing a global open faucet.
 
 Current production architecture:
 
@@ -50,7 +50,7 @@ The returned payload includes:
 - `public_key`
 - `tee_attestation`
 
-The signed response is portable for authorization verification across AA relay
+The signed response is portable for authorization verification across SA relay
 backends, first-party bundlers, and third-party sponsored execution gateways.
 It is not, by itself, a redeemable compatibility-relay approval: the relay also
 requires the server-side record described below.
@@ -149,13 +149,13 @@ Available builtins:
 
 ## Integration Patterns
 
-### 1. AA Relay / Bundler
+### 1. SA Relay / Bundler
 
 Call `paymaster/authorize` just before relay submission.
 
 Recommended order:
 
-1. simulate the AA invocation and estimate its network fee
+1. simulate the SA invocation and estimate its network fee
 2. add the expected sponsor signer, fix the final network fee, and compute the
    unsigned transaction's `operation_hash`
 3. call Morpheus Paymaster with normalized operation metadata
@@ -183,36 +183,36 @@ An app backend can pre-screen business policy, then delegate final sponsorship a
 - app policy remains app-specific
 - TEE-signed sponsorship remains portable
 
-## Current AA Integration
+## Current SA Integration
 
-The AA frontend relay request builder now forwards optional `paymaster` metadata, and the AA relay API can request Morpheus paymaster authorization before broadcasting a relay-ready meta invocation.
+The SA frontend relay request builder now forwards optional `paymaster` metadata, and the SA relay API can request Morpheus paymaster authorization before broadcasting a relay-ready meta invocation.
 
-This is currently a server-side integration path. It does not require changing the AA on-chain contract.
+This is currently a server-side integration path. It does not require changing the SA on-chain contract.
 
-The latest integrated Oracle + NeoDID + AA verifier regression entrypoint is:
+The latest integrated Oracle + NeoDID + SA verifier regression entrypoint is:
 
 - `npm run examples:test:n3:attack-regression`
 - reference docs: `docs/RELAYER.md`
 
 ## Validated Neo N3 Testnet Flow
 
-The AA relay + Morpheus paymaster path has been validated live on Neo N3 testnet.
+The SA relay + Morpheus paymaster path has been validated live on Neo N3 testnet.
 
 Validated service-side facts:
 
 - network: `testnet`
-- policy id: `testnet-aa`
+- policy id: `testnet-sa`
 - target chain: `neo_n3`
-- allowed AA target contract: `0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2`
+- allowed SA target contract: `0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2`
 - allowed method: `executeUserOp`
 - Oracle CVM app id: `ddff154546fe22d15b65667156dd4b7c611e6093`
 
 Validated end-to-end flow:
 
-1. register a V3 AA account
+1. register a V3 SA account
 2. update the verifier key
 3. update the paymaster allowlist on the CVM
-4. simulate the AA invocation
+4. simulate the SA invocation
 5. request Morpheus paymaster authorization
 6. relay the sponsored `executeUserOp`
 7. confirm on-chain `HALT`

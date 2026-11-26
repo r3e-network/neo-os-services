@@ -2,7 +2,7 @@
 
 Latest pass: 2026-06-01
 
-Scope: Oracle Requests workbench in `neo-os-services`, paymaster/relay readiness surfaces in `neo-abstract-account`, and the shared Morpheus-compatible runtime assumptions those screens expose to users.
+Scope: Oracle Requests workbench in `neo-os-services`, paymaster/relay readiness surfaces in `neo-os-aa`, and the shared Morpheus-compatible runtime assumptions those screens expose to users.
 
 ## Changes Landed
 
@@ -15,7 +15,7 @@ Scope: Oracle Requests workbench in `neo-os-services`, paymaster/relay readiness
 - Starter Studio now fetches public-key and on-chain-state readiness with the selected network and disables local encryption when protected public-key access is degraded.
 - Starter Studio snippets and manual panels now use the selected network's Oracle contract, callback hash, label, and on-chain fee instead of static `NETWORKS.neo_n3` values.
 - NEP-21 request building validates request type, payload base64, Hash160 arguments, callback method, and sets `abortOnFail: true`.
-- AA paymaster/relay surfaces now separate local payload readiness from operational relay readiness, and relay submit requires a matching successful preflight.
+- SA paymaster/relay surfaces now separate local payload readiness from operational relay readiness, and relay submit requires a matching successful preflight.
 
 ## Browser Verification
 
@@ -46,12 +46,12 @@ Screenshots:
 - `apps/web/starter-studio-readiness-after.png`
 - `apps/web/private-compute-readiness-after.png`
 
-AA production preview was verified separately at its Vite preview URL:
+SA production preview was verified separately at its Vite preview URL:
 
-- Home readiness screenshot: `../neo-abstract-account/frontend/dist-home-readiness-current.png`
-- App readiness screenshot: `../neo-abstract-account/frontend/dist-app-readiness-current.png`
+- Home readiness screenshot: `../neo-os-aa/frontend/dist-home-readiness-current.png`
+- App readiness screenshot: `../neo-os-aa/frontend/dist-app-readiness-current.png`
 - Paymaster copy now says `Paymaster Readiness` instead of overclaiming a fully live path.
-- AA app copy now says `Runtime configuration detected` and `Preflight required` instead of `Configured for live AA operations`.
+- SA app copy now says `Runtime configuration detected` and `Preflight required` instead of `Configured for live SA operations`.
 
 ## Automated Checks
 
@@ -63,7 +63,7 @@ Oracle:
 - `node --check scripts/checkly-sync-browser-checks.mjs`
 - `npm --prefix apps/web run build`
 
-AA:
+SA:
 
 - `node --test tests/docsRendering.test.js tests/relayReadiness.test.js tests/homeOperationsView.test.js tests/sharedDraftView.test.js tests/transactionDrafts.test.js tests/i18nSupport.test.js`
 - `npm run build`

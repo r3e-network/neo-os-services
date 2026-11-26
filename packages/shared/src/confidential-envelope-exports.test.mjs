@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 // Export-surface guard for the confidential envelope: it is the single
 // reference implementation vendored (hash-pinned) into neo-os-devpack
-// and neo-abstract-account, so it must be importable as a package subpath
+// and neo-os-aa, so it must be importable as a package subpath
 // instead of forcing file-level vendoring where a workspace import is possible.
 
 import {

@@ -83,7 +83,7 @@ checked-in engine parity goldens still run.
 - `npm run examples:test:n3:neodid-registry-boundary`
 - `npm run examples:test:n3:encrypted-ref-boundary`
 - `npm run examples:test:n3:fulfillment-replay`
-- `npm run examples:test:n3:aa-session-oracle-boundary`
+- `npm run examples:test:n3:sa-session-oracle-boundary`
 - `npm run examples:test:n3:attack-regression`
 
 Root audit note:
