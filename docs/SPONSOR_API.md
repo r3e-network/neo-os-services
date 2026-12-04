@@ -6,7 +6,7 @@ broadcast, and answers with a journal id and a HALT-confirmed receipt.
 This is the DELIVER sponsor lane's request surface (`SVC-U02c`). It replaces the
 five hot-key payers in `explorer/api/sponsor.js`, `explorer/api/relayer.js`,
 `web/pages/api/rpc/sponsor.ts`, `web/lib/onegate-vault-tx-proxy.ts` and
-`aa/frontend/api/relay-transaction.js` once the callers are migrated.
+`sa/frontend/api/relay-transaction.js` once the callers are migrated.
 
 ## Route
 

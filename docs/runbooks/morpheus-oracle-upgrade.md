@@ -101,7 +101,7 @@ admin `0x6d0656f6...`, updater `0x9fb28bda...`). Rebuild the local artifact firs
    read; `isIndexRebuildRequired` prints `true` right after this update (the lock is on).
 2. **Examples smoke (testnet)** - `node scripts/smoke-oracle-n3.mjs` and the
    callback-boundary suites under `examples/scripts/` (`test-n3-examples.mjs`,
-   `test-n3-aa-callback-replay-boundary.mjs`) to prove submit -> fulfill -> callback
+   `test-n3-sa-callback-replay-boundary.mjs`) to prove submit -> fulfill -> callback
    still round-trips on the upgraded kernel with the live relayer signer.
 3. **RebuildIndexes backfill (testnet)** - re-run with `REBUILD_APPLY=1`. The update
    enables an index migration lock. For the generation deployed on testnet and mainnet

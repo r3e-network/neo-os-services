@@ -24,18 +24,18 @@ const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const continueOnFailure =
   args.has('--continue-on-failure') || process.env.CONTINUE_ON_FAILURE === '1';
-const runAaSuite = args.has('--run-aa') || process.env.RUN_AA_V3_SUITE === '1';
-const skipAaSuite = args.has('--skip-aa');
+const runSaSuite = args.has('--run-sa') || process.env.RUN_SA_V3_SUITE === '1';
+const skipSaSuite = args.has('--skip-sa');
 const referenceHeavyStages =
   args.has('--reference-heavy-stages') ||
   process.env.ATTACK_REGRESSION_REFERENCE_HEAVY_STAGES === '1';
 const referenceAllStages =
   args.has('--reference-all-stages') ||
   process.env.ATTACK_REGRESSION_REFERENCE_ALL_STAGES === '1';
-const aaRepoRoot = path.resolve(repoRoot, '..', 'neo-os-aa');
-const aaSdkRoot = path.resolve(aaRepoRoot, 'sdk/js');
-const aaSuiteLatestPath = path.resolve(
-  aaRepoRoot,
+const saRepoRoot = path.resolve(repoRoot, '..', 'neo-os-aa');
+const saSdkRoot = path.resolve(saRepoRoot, 'sdk/js');
+const saSuiteLatestPath = path.resolve(
+  saRepoRoot,
   'sdk/docs/reports/v3-testnet-validation-suite.latest.json'
 );
 const overrideTestWif = trimString(process.env.TEST_WIF || '');
@@ -64,7 +64,7 @@ function stageReportPath(relativePath) {
   return path.resolve(repoRoot, relativePath);
 }
 
-function summarizeAaSuite(report) {
+function summarizeSaSuite(report) {
   const stageSummaries = Array.isArray(report?.stages) ? report.stages : [];
   const paymasterPolicy =
     stageSummaries.find((stage) => stage?.id === 'paymaster_policy')?.summary || {};
@@ -359,7 +359,7 @@ function summarizeFulfillmentReplay(report) {
   };
 }
 
-function summarizeAaSessionOracleBoundary(report) {
+function summarizeSaSessionOracleBoundary(report) {
   return {
     execute_txid: report?.success_path?.execute_txid || null,
     request_id: report?.success_path?.request_id || null,
@@ -368,7 +368,7 @@ function summarizeAaSessionOracleBoundary(report) {
   };
 }
 
-function summarizeAaCallbackReplayBoundary(report) {
+function summarizeSaCallbackReplayBoundary(report) {
   return {
     replay_txid: report?.replay_attempt?.txid || report?.replay_txid || null,
     replay_exception: report?.replay_attempt?.exception || report?.replay_exception || null,
@@ -377,7 +377,7 @@ function summarizeAaCallbackReplayBoundary(report) {
   };
 }
 
-function summarizeAaRecoveryCrossAccountBoundary(report) {
+function summarizeSaRecoveryCrossAccountBoundary(report) {
   return {
     recovery_verifier_hash: report?.recovery_verifier_hash || null,
     recovery_request_id: report?.recovery_request_id || null,
@@ -386,7 +386,7 @@ function summarizeAaRecoveryCrossAccountBoundary(report) {
   };
 }
 
-function summarizeAaPaymasterAutomationOracle(report) {
+function summarizeSaPaymasterAutomationOracle(report) {
   return {
     paymaster_policy_id: report?.paymaster?.policy_id || null,
     paymaster_approved: report?.paymaster?.approved ?? null,
@@ -483,26 +483,26 @@ function makeStage(
 
 const stages = [];
 
-if (!skipAaSuite) {
-  if (runAaSuite) {
+if (!skipSaSuite) {
+  if (runSaSuite) {
     stages.push({
-      id: 'aa_v3_suite',
-      title: 'AA V3 testnet validation suite',
+      id: 'sa_v3_suite',
+      title: 'SA V3 testnet validation suite',
       kind: 'command',
       command: 'npm',
       args: ['run', 'testnet:validate'],
-      cwd: aaSdkRoot,
-      reportPath: aaSuiteLatestPath,
-      summarize: summarizeAaSuite,
+      cwd: saSdkRoot,
+      reportPath: saSuiteLatestPath,
+      summarize: summarizeSaSuite,
     });
   } else {
     stages.push({
-      id: 'aa_v3_suite',
-      title: 'AA V3 testnet validation suite',
+      id: 'sa_v3_suite',
+      title: 'SA V3 testnet validation suite',
       kind: 'reference',
-      cwd: aaSdkRoot,
-      reportPath: aaSuiteLatestPath,
-      summarize: summarizeAaSuite,
+      cwd: saSdkRoot,
+      reportPath: saSuiteLatestPath,
+      summarize: summarizeSaSuite,
     });
   }
 }
@@ -600,71 +600,71 @@ stages.push(
   ...(referenceHeavyStages
     ? [
         {
-          id: 'aa_session_oracle_boundary',
-          title: 'AA session-key downstream Oracle boundary',
+          id: 'sa_session_oracle_boundary',
+          title: 'SA session-key downstream Oracle boundary',
           kind: 'reference',
           cwd: repoRoot,
           reportPath: stageReportPath(
-            'examples/deployments/n3-aa-session-oracle-boundary.testnet.latest.json'
+            'examples/deployments/n3-sa-session-oracle-boundary.testnet.latest.json'
           ),
-          summarize: summarizeAaSessionOracleBoundary,
+          summarize: summarizeSaSessionOracleBoundary,
         },
       ]
     : [
         makeStage(
-          'aa_session_oracle_boundary',
-          'AA session-key downstream Oracle boundary',
+          'sa_session_oracle_boundary',
+          'SA session-key downstream Oracle boundary',
           'node',
-          [path.resolve(repoRoot, 'examples/scripts/test-n3-aa-session-oracle-boundary.mjs')],
+          [path.resolve(repoRoot, 'examples/scripts/test-n3-sa-session-oracle-boundary.mjs')],
           repoRoot,
-          'examples/deployments/n3-aa-session-oracle-boundary.testnet.latest.json',
-          summarizeAaSessionOracleBoundary,
+          'examples/deployments/n3-sa-session-oracle-boundary.testnet.latest.json',
+          summarizeSaSessionOracleBoundary,
           sharedTestnetEnv,
           null
         ),
       ]),
   {
-    id: 'aa_callback_replay_boundary',
-    title: 'AA-bound callback replay boundary',
+    id: 'sa_callback_replay_boundary',
+    title: 'SA-bound callback replay boundary',
     kind: 'reference',
     cwd: repoRoot,
     reportPath: stageReportPath(
-      'examples/deployments/n3-aa-callback-replay-boundary.testnet.latest.json'
+      'examples/deployments/n3-sa-callback-replay-boundary.testnet.latest.json'
     ),
-    summarize: summarizeAaCallbackReplayBoundary,
+    summarize: summarizeSaCallbackReplayBoundary,
   },
   {
-    id: 'aa_recovery_cross_account_boundary',
-    title: 'AA recovery cross-account boundary',
+    id: 'sa_recovery_cross_account_boundary',
+    title: 'SA recovery cross-account boundary',
     kind: 'reference',
     cwd: repoRoot,
     reportPath: stageReportPath(
-      'examples/deployments/n3-aa-recovery-cross-account-boundary.testnet.latest.json'
+      'examples/deployments/n3-sa-recovery-cross-account-boundary.testnet.latest.json'
     ),
-    summarize: summarizeAaRecoveryCrossAccountBoundary,
+    summarize: summarizeSaRecoveryCrossAccountBoundary,
   },
   ...(referenceHeavyStages
     ? [
         {
-          id: 'aa_paymaster_automation_oracle',
-          title: 'AA paymaster automation Oracle proof',
+          id: 'sa_paymaster_automation_oracle',
+          title: 'SA paymaster automation Oracle proof',
           kind: 'reference',
           cwd: repoRoot,
           reportPath: stageReportPath(
-            'examples/deployments/n3-aa-paymaster-automation-oracle.testnet.latest.json'
+            'examples/deployments/n3-sa-paymaster-automation-oracle.testnet.latest.json'
           ),
-          summarize: summarizeAaPaymasterAutomationOracle,
+          summarize: summarizeSaPaymasterAutomationOracle,
         },
       ]
     : [
         makeStage(
-          'aa_paymaster_automation_oracle',
-          'AA paymaster automation Oracle proof',
+          'sa_paymaster_automation_oracle',
+          'SA paymaster automation Oracle proof',
           'node',
-          [path.resolve(repoRoot, 'examples/scripts/test-n3-aa-paymaster-automation-oracle.mjs')],
+          [path.resolve(repoRoot, 'examples/scripts/test-n3-sa-paymaster-automation-oracle.mjs')],
           repoRoot,
-          'examples/deployments/n3-aa-paymaster-automation-oracle.testnet.latest.json',
-          summarizeAaPaymasterAutomationOracle,
+          'examples/deployments/n3-sa-paymaster-automation-oracle.testnet.latest.json',
+          summarizeSaPaymasterAutomationOracle,
           sharedTestnetEnv,
           null
         ),
@@ -824,14 +824,14 @@ function buildMarkdownReport(report) {
     '',
     '## Scope',
     '',
-    'This runner tracks the currently executable Neo N3 integrated attack regression set across Morpheus Oracle, NeoDID, and the AA verifier baseline.',
+    'This runner tracks the currently executable Neo N3 integrated attack regression set across Morpheus Oracle, NeoDID, and the SA verifier baseline.',
     '',
     '## Configuration',
     '',
     `- network: \`${report.network}\``,
     `- dry_run: \`${report.dry_run}\``,
     `- continue_on_failure: \`${report.continue_on_failure}\``,
-    `- AA suite mode: \`${report.aa_suite_mode}\``,
+    `- SA suite mode: \`${report.sa_suite_mode}\``,
     '',
     '## Stage Results',
     '',
@@ -860,7 +860,7 @@ function buildMarkdownReport(report) {
 async function main() {
   await loadExampleEnv();
 
-  const aaSuiteMode = skipAaSuite ? 'skipped' : runAaSuite ? 'executed' : 'referenced_latest';
+  const saSuiteMode = skipSaSuite ? 'skipped' : runSaSuite ? 'executed' : 'referenced_latest';
 
   console.log('==> integrated attack regression plan');
   for (const stage of stages) printStagePlan(stage);
@@ -872,7 +872,7 @@ async function main() {
           network,
           dry_run: true,
           continue_on_failure: continueOnFailure,
-          aa_suite_mode: aaSuiteMode,
+          sa_suite_mode: saSuiteMode,
           preflight: null,
           stages: stages.map((stage) => ({
             id: stage.id,
@@ -909,14 +909,14 @@ async function main() {
     network,
     dry_run: false,
     continue_on_failure: continueOnFailure,
-    aa_suite_mode: aaSuiteMode,
+    sa_suite_mode: saSuiteMode,
     preflight: null,
     stages: stageResults,
     remaining_gaps: [],
   };
 
   const paymasterAutomationStage = stageResults.find(
-    (stage) => stage.id === 'aa_paymaster_automation_oracle'
+    (stage) => stage.id === 'sa_paymaster_automation_oracle'
   );
   const paymasterAutomationPassed = Boolean(
     paymasterAutomationStage &&
@@ -925,7 +925,7 @@ async function main() {
   );
   if (!paymasterAutomationPassed) {
     report.remaining_gaps.push(
-      'AA-sponsored automation execution where paymaster policy also constrains the downstream Oracle path'
+      'SA-sponsored automation execution where paymaster policy also constrains the downstream Oracle path'
     );
   }
 

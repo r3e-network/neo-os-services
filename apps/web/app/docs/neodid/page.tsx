@@ -2,7 +2,7 @@ import { ArrowRight, Fingerprint } from 'lucide-react';
 import Link from 'next/link';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import {
-  DEFAULT_NEODID_AA_DID,
+  DEFAULT_NEODID_SA_DID,
   DEFAULT_NEODID_SERVICE_DID,
   DEFAULT_NEODID_VAULT_DID,
 } from '@/lib/neodid-did-common';
@@ -92,8 +92,8 @@ export default function DocsNeoDidPage() {
           <code>{NETWORKS.neo_n3.domains.neodid}</code>
         </li>
         <li>
-          <strong>AbstractAccount:</strong> <code>{NETWORKS.neo_n3.aa}</code> via{' '}
-          <code>{NETWORKS.neo_n3.domains.aa}</code>
+          <strong>SmartAccount:</strong> <code>{NETWORKS.neo_n3.sa}</code> via{' '}
+          <code>{NETWORKS.neo_n3.domains.sa}</code>
         </li>
       </ul>
 
@@ -120,25 +120,25 @@ export default function DocsNeoDidPage() {
             <code>{networkRegistry.mainnet.neo_n3.domains.morpheus_neodid}</code>
           </li>
           <li>
-            <strong>Mainnet AA:</strong>{' '}
-            <code>{networkRegistry.mainnet.neo_n3.contracts.abstract_account}</code> via{' '}
-            <code>{networkRegistry.mainnet.neo_n3.domains.morpheus_aa}</code>
+            <strong>Mainnet SA:</strong>{' '}
+            <code>{networkRegistry.mainnet.neo_n3.contracts.smart_account}</code> via{' '}
+            <code>{networkRegistry.mainnet.neo_n3.domains.morpheus_sa}</code>
           </li>
           <li>
-            <strong>Mainnet AA Web3AuthVerifier:</strong>{' '}
-            <code>{networkRegistry.mainnet.neo_n3.aa_verifiers.web3auth}</code>
+            <strong>Mainnet SA Web3AuthVerifier:</strong>{' '}
+            <code>{networkRegistry.mainnet.neo_n3.sa_verifiers.web3auth}</code>
           </li>
           <li>
-            <strong>Mainnet AA RecoveryVerifier:</strong>{' '}
-            <code>{networkRegistry.mainnet.neo_n3.aa_verifiers.social_recovery}</code>
+            <strong>Mainnet SA RecoveryVerifier:</strong>{' '}
+            <code>{networkRegistry.mainnet.neo_n3.sa_verifiers.social_recovery}</code>
           </li>
           <li>
             <strong>Testnet Oracle:</strong>{' '}
             <code>{networkRegistry.testnet.neo_n3.contracts.morpheus_oracle}</code>
           </li>
           <li>
-            <strong>Testnet AA:</strong>{' '}
-            <code>{networkRegistry.testnet.neo_n3.contracts.abstract_account}</code>
+            <strong>Testnet SA:</strong>{' '}
+            <code>{networkRegistry.testnet.neo_n3.contracts.smart_account}</code>
           </li>
           <li>
             <strong>Testnet NeoDIDRegistry:</strong> unpublished in the canonical shared registry
@@ -155,7 +155,7 @@ export default function DocsNeoDidPage() {
         >
           Public docs use the stable runtime label <code>UnifiedSmartWalletV3</code>. Historical or
           deployment-specific manifest-name suffixes are implementation details, not the canonical
-          AA product name.
+          SA product name.
         </p>
       </div>
 
@@ -171,15 +171,15 @@ export default function DocsNeoDidPage() {
         <li>
           <strong>Vault DID:</strong> <code>{DEFAULT_NEODID_VAULT_DID}</code>
         </li>
-        {DEFAULT_NEODID_AA_DID ? (
+        {DEFAULT_NEODID_SA_DID ? (
           <li>
-            <strong>AA DID:</strong> <code>{DEFAULT_NEODID_AA_DID}</code>
+            <strong>SA DID:</strong> <code>{DEFAULT_NEODID_SA_DID}</code>
           </li>
         ) : null}
       </ul>
       <p>
         The service DID publishes the TEE verification key as a <code>JsonWebKey2020</code>{' '}
-        verification method. Vault and AA DIDs resolve to privacy-preserving service endpoints and
+        verification method. Vault and SA DIDs resolve to privacy-preserving service endpoints and
         contract anchors, not to raw user claims.
       </p>
 
@@ -347,10 +347,10 @@ public class NeoDIDRegistry : SmartContract
         }}
       >
         <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-          Recommended AA integration: treat <code>web3auth</code> as the DID root. Link Google /
+          Recommended SA integration: treat <code>web3auth</code> as the DID root. Link Google /
           Apple / email / SMS / other social providers inside Web3Auth first, then pass the
           resulting <code>id_token</code> to NeoDID. The TEE verifies the JWT against the configured
-          JWKS, derives the stable provider root internally, and emits a ticket that AA verifiers
+          JWKS, derives the stable provider root internally, and emits a ticket that SA verifiers
           can consume without knowing the underlying login method.
         </p>
       </div>
@@ -414,16 +414,16 @@ public class NeoDIDRegistry : SmartContract
 }`}
       />
 
-      <h2>AA Recovery Ticket Example</h2>
+      <h2>SA Recovery Ticket Example</h2>
       <CodeBlock
         language="json"
         title="POST /api/neodid/recovery-ticket"
         code={`{
  "provider": "web3auth",
  "network": "neo_n3",
- "aa_contract": "${networkRegistry.mainnet.neo_n3.contracts.abstract_account}",
- "verifier_contract": "${networkRegistry.mainnet.neo_n3.aa_verifiers.social_recovery}",
- "account_id": "<aa-account-id>",
+ "aa_contract": "${networkRegistry.mainnet.neo_n3.contracts.smart_account}",
+ "verifier_contract": "${networkRegistry.mainnet.neo_n3.sa_verifiers.social_recovery}",
+ "account_id": "<sa-account-id>",
  "new_owner": "0x89b05cac00804648c666b47ecb1c57bc185821b7",
  "recovery_nonce": "7",
  "expires_at": "1735689600",
@@ -467,7 +467,7 @@ public class NeoDIDRegistry : SmartContract
             <ArrowRight size={18} color="var(--neo-green)" />
           </div>
           <p style={{ color: 'var(--text-secondary)', marginTop: '0.85rem', marginBottom: 0 }}>
-            Resolve the public DID layer for the service, a vault subject, or an AA namespace.
+            Resolve the public DID layer for the service, a vault subject, or an SA namespace.
           </p>
         </Link>
         <Link
@@ -503,19 +503,19 @@ public class NeoDIDRegistry : SmartContract
           </p>
         </Link>
         <Link
-          href="/docs/r/AA_SOCIAL_RECOVERY"
+          href="/docs/r/SA_SOCIAL_RECOVERY"
           className="card-industrial"
           style={{ padding: '1.75rem', textDecoration: 'none' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--text-primary)' }}>
-              AA Recovery Spec
+              SA Recovery Spec
             </span>
             <ArrowRight size={18} color="var(--neo-green)" />
           </div>
           <p style={{ color: 'var(--text-secondary)', marginTop: '0.85rem', marginBottom: 0 }}>
             Read the recovery ticket schema, verifier checks, timelock flow, and confidentiality
-            model for Abstract Account recovery.
+            model for Smart Account recovery.
           </p>
         </Link>
       </div>

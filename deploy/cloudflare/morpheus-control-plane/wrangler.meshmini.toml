@@ -8,7 +8,7 @@ workers_dev = true
 MORPHEUS_ENVIRONMENT = "production"
 SUPABASE_URL = "https://przhhxbovqwopibssjzr.supabase.co"
 UPSTASH_REDIS_REST_URL = "https://major-sawfish-77541.upstash.io"
-# AA edge migration (see deploy/nitro/AA-EDGE-MIGRATION-RUNBOOK.md): the confidential
+# SA edge migration (see deploy/nitro/SA-EDGE-MIGRATION-RUNBOOK.md): the confidential
 # execution runtime is now the AWS Nitro box (runtime.meshmini.app -> nginx -> vsock
 # -> enclave worker, compute in-TEE). REPLACES the dead legacy runtime + the Vercel
 # "emergency-vercel-runtime" placeholder that oracle.meshmini.app / edge.meshmini.app

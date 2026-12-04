@@ -14,7 +14,7 @@ if (!apiKey || !accountId) {
   process.exit(1);
 }
 
-const AA_BASE_URL = 'https://aa.neoos.network';
+const SA_BASE_URL = 'https://aa.neoos.network';
 const ORACLE_BASE_URL = trimString(
   process.env.MORPHEUS_ORACLE_WEB_URL || 'https://neo-morpheus-oracle.vercel.app'
 );
@@ -63,16 +63,16 @@ function buildOracleComputeReadinessScript(url) {
 
 const desiredChecks = [
   {
-    name: 'aa-home-browser',
-    url: `${AA_BASE_URL}/`,
+    name: 'sa-home-browser',
+    url: `${SA_BASE_URL}/`,
     sslCheckDomain: 'aa.neoos.network',
-    script: buildBrowserScript(`${AA_BASE_URL}/`, '/Smart Wallets That Never Lock You Out/i'),
+    script: buildBrowserScript(`${SA_BASE_URL}/`, '/Smart Wallets That Never Lock You Out/i'),
   },
   {
-    name: 'aa-identity-browser',
-    url: `${AA_BASE_URL}/identity`,
+    name: 'sa-identity-browser',
+    url: `${SA_BASE_URL}/identity`,
     sslCheckDomain: 'aa.neoos.network',
-    script: buildBrowserScript(`${AA_BASE_URL}/identity`, '/Web3Auth \\/ NeoDID Workspace/i'),
+    script: buildBrowserScript(`${SA_BASE_URL}/identity`, '/Web3Auth \\/ NeoDID Workspace/i'),
   },
   {
     name: 'morpheus-oracle-starter-studio-readiness-browser',

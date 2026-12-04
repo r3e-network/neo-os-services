@@ -155,7 +155,7 @@ describe('operation log secret redaction', () => {
         private_key: 'KxSECRETprivkey1111111111111111111111111111111111111',
         wif: 'KySECRETwif2222222222222222222222222222222222222222',
         neodid_secret_salt: 'attacker-chosen-salt',
-        account_id: 'aa-recovery-demo',
+        account_id: 'sa-recovery-demo',
       }),
       httpStatus: 200,
     });
@@ -167,7 +167,7 @@ describe('operation log secret redaction', () => {
     expect(row.request_payload.private_key).toBe('[REDACTED]');
     expect(row.request_payload.wif).toBe('[REDACTED]');
     expect(row.request_payload.neodid_secret_salt).toBe('[REDACTED]');
-    expect(row.request_payload.account_id).toBe('aa-recovery-demo');
+    expect(row.request_payload.account_id).toBe('sa-recovery-demo');
     // The raw token must not survive anywhere in the serialized row.
     expect(JSON.stringify(row.request_payload)).not.toContain('idtoken.replayable');
     expect(JSON.stringify(betterstackPayloads[0].request_payload)).not.toContain(

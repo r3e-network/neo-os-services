@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared dotnet environment for morpheus-oracle scripts (adopts the
-# neo-abstract-account pattern). nccs (the apphost at ~/.dotnet/tools) only
+# neo-os-aa pattern). nccs (the apphost at ~/.dotnet/tools) only
 # probes DOTNET_ROOT and /etc/dotnet/install_location — a Homebrew dotnet at
 # /opt/homebrew/bin/dotnet is invisible to it unless DOTNET_ROOT points at the
 # Cellar libexec. The contract-build-regressions test's skip probe uses

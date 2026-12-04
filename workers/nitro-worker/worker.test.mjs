@@ -1095,15 +1095,15 @@ test('neodid action-ticket preserves the legacy v1 golden with default and expli
   }
 });
 
-// AA-v3 codec vectors remain protocol compatibility inputs; its public
-// issuance route now refuses enrollmentless AA tickets before custody.
+// SA-v3 codec vectors remain protocol compatibility inputs; its public
+// issuance route now refuses enrollmentless SA tickets before custody.
 test('neodid action v3 refuses formerly valid issuance contexts before custody', async (t) => {
   process.env.MORPHEUS_NEODID_ALLOW_UNVERIFIED_UID = 'true';
   process.env.NEODID_SECRET_SALT = 'unit-test-salt-text';
   const custodyCalls = [];
   __setCustodyTransportForTests(async (...args) => {
     custodyCalls.push(args);
-    throw new Error('legacy AA issuance must not reach custody');
+    throw new Error('legacy SA issuance must not reach custody');
   });
   t.after(installCustodyTransportForTests);
   const defaultNonce = aaActionV3Payload();
@@ -1133,7 +1133,7 @@ test('neodid action v3 refuses before parsing legacy missing, zero or malformed 
   const custodyCalls = [];
   __setCustodyTransportForTests(async (...args) => {
     custodyCalls.push(args);
-    throw new Error('legacy AA issuance must not reach custody');
+    throw new Error('legacy SA issuance must not reach custody');
   });
   t.after(installCustodyTransportForTests);
   const cases = [];
@@ -1196,7 +1196,7 @@ test('neodid recovery-ticket rejects an unverified provider_uid by default (E3 f
         provider: 'github',
         aa_contract: '0xf54d8584ef82315c1800373272ab08ae0db2d5ef',
         account_id_raw: '0x0268a387913b250166ddec032b03332690a1ef78',
-        account_id: 'aa-social-recovery-demo',
+        account_id: 'sa-social-recovery-demo',
         new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
         recovery_nonce: '7',
         expires_at: '1735689600',
@@ -1209,7 +1209,7 @@ test('neodid recovery-ticket rejects an unverified provider_uid by default (E3 f
   assert.match(body.error, /requires a TEE-verified provider_uid/i);
 });
 
-test('neodid recovery-ticket supports confidential provider payloads and binds AA recovery context', async () => {
+test('neodid recovery-ticket supports confidential provider payloads and binds SA recovery context', async () => {
   const previousAllowlist = process.env.MORPHEUS_NEODID_RECOVERY_ALLOW_UNVERIFIED_PROVIDERS;
   process.env.MORPHEUS_NEODID_RECOVERY_ALLOW_UNVERIFIED_PROVIDERS = 'github';
   try {
@@ -1235,7 +1235,7 @@ test('neodid recovery-ticket supports confidential provider payloads and binds A
           account_id_raw: '0x0268a387913b250166ddec032b03332690a1ef78',
           verifier_contract: '0x03013f49c42a14546c8bbe58f9d434c3517fccab',
           account_address: '0x6d0656f6dd91469db1c90cc1e574380613f43738',
-          account_id: 'aa-social-recovery-demo',
+          account_id: 'sa-social-recovery-demo',
           new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
           recovery_nonce: '7',
           expires_at: '1735689600',
@@ -1247,7 +1247,7 @@ test('neodid recovery-ticket supports confidential provider payloads and binds A
     const body = await res.json();
     assert.equal(body.mode, 'neodid_recovery_ticket');
     assert.equal(body.provider, 'github');
-    assert.equal(body.account_id, 'aa-social-recovery-demo');
+    assert.equal(body.account_id, 'sa-social-recovery-demo');
     assert.equal(body.recovery_nonce, '7');
     assert.equal(body.expires_at, '1735689600');
     assert.match(body.master_nullifier, /^0x[0-9a-f]{64}$/);
@@ -1264,7 +1264,7 @@ test('neodid recovery-ticket supports confidential provider payloads and binds A
           Buffer.from('0x0268a387913b250166ddec032b03332690a1ef78'.replace(/^0x/, ''), 'hex'),
           Buffer.from('0x03013f49c42a14546c8bbe58f9d434c3517fccab'.replace(/^0x/, ''), 'hex'),
           Buffer.from('0x6d0656f6dd91469db1c90cc1e574380613f43738'.replace(/^0x/, ''), 'hex'),
-          encodeLengthPrefixedAscii('aa-social-recovery-demo'),
+          encodeLengthPrefixedAscii('sa-social-recovery-demo'),
           Buffer.from('0x89b05cac00804648c666b47ecb1c57bc185821b7'.replace(/^0x/, ''), 'hex'),
           encodeLengthPrefixedAscii('7'),
           encodeLengthPrefixedAscii('1735689600'),
@@ -1286,7 +1286,7 @@ test('neodid recovery-ticket supports confidential provider payloads and binds A
           account_id_raw: '0x0268a387913b250166ddec032b03332690a1ef78',
           verifier_contract: '0x03013f49c42a14546c8bbe58f9d434c3517fccab',
           account_address: '0x6d0656f6dd91469db1c90cc1e574380613f43738',
-          account_id: 'aa-social-recovery-demo',
+          account_id: 'sa-social-recovery-demo',
           new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
           recovery_nonce: '8',
           expires_at: '1735689600',
@@ -1354,7 +1354,7 @@ test('neodid recovery action id matches the Rust golden and rejects foreign or c
   assert.match((await badNonceRes.json()).error, /recovery_nonce must be a decimal string/);
 });
 
-test('neodid recovery v3 rejects missing or zero AA hash context', async () => {
+test('neodid recovery v3 rejects missing or zero SA hash context', async () => {
   process.env.MORPHEUS_NEODID_RECOVERY_ALLOW_UNVERIFIED_PROVIDERS = 'twitter';
   for (const field of [
     'aa_contract',
@@ -1419,7 +1419,7 @@ test('neodid recovery-ticket accepts confidential web3auth id_token payloads', a
         account_id_raw: '0x0268a387913b250166ddec032b03332690a1ef78',
         verifier_contract: '0x03013f49c42a14546c8bbe58f9d434c3517fccab',
         account_address: '0x6d0656f6dd91469db1c90cc1e574380613f43738',
-        account_id: 'aa-social-recovery-demo',
+        account_id: 'sa-social-recovery-demo',
         new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
         recovery_nonce: '7',
         expires_at: '1735689600',
@@ -1492,7 +1492,7 @@ test('neodid recovery-ticket resolves encrypted_params_ref under the worker netw
     account_id_raw: '0x0268a387913b250166ddec032b03332690a1ef78',
     verifier_contract: '0x03013f49c42a14546c8bbe58f9d434c3517fccab',
     account_address: '0x6d0656f6dd91469db1c90cc1e574380613f43738',
-    account_id: 'aa-social-recovery-demo',
+    account_id: 'sa-social-recovery-demo',
     new_owner: '0x89b05cac00804648c666b47ecb1c57bc185821b7',
     recovery_nonce: '7',
     expires_at: '1735689600',
@@ -1534,7 +1534,7 @@ test('neodid recovery-ticket resolves encrypted_params_ref under the worker netw
   assert.deepEqual(secretLookups, []);
 });
 
-test('neodid zklogin-ticket binds a web3auth identity root to an AA operation digest', async () => {
+test('neodid zklogin-ticket binds a web3auth identity root to an SA operation digest', async () => {
   __resetNeoDidStateForTests();
   const fixture = await buildWeb3AuthFixture({
     claims: {
@@ -2975,20 +2975,20 @@ test('paymaster authorize enforces network-specific policy', async () => {
     testnetAllowAccounts: process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS,
     testnetBlockAccounts: process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS,
     testnetAllowDapps: process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS,
-    genericAaCoreHash: process.env.AA_CORE_HASH_TESTNET,
+    genericSaCoreHash: process.env.SA_CORE_HASH_TESTNET,
     mainnetEnabled: process.env.MORPHEUS_PAYMASTER_MAINNET_ENABLED,
   };
 
   process.env.MORPHEUS_PAYMASTER_TESTNET_ENABLED = 'true';
-  process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-aa';
+  process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-sa';
   process.env.MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS = '500000';
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS = `0x${'aa'.repeat(20)}`;
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_USEROP_TARGETS = `0x${'11'.repeat(20)}`;
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_METHODS = 'executeUserOp';
-  process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS = 'aa-test-account';
+  process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS = 'sa-test-account';
   process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS = '';
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS = 'demo-dapp';
-  process.env.AA_CORE_HASH_TESTNET = `0x${'aa'.repeat(20)}`;
+  process.env.SA_CORE_HASH_TESTNET = `0x${'aa'.repeat(20)}`;
   process.env.MORPHEUS_PAYMASTER_MAINNET_ENABLED = 'false';
 
   try {
@@ -2999,7 +2999,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
           target_contract: `0x${'aa'.repeat(20)}`,
           method: 'executeUserOp',
@@ -3014,7 +3014,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
     const approvedBody = await approved.json();
     assert.equal(approvedBody.approved, true);
     assert.equal(approvedBody.network, 'testnet');
-    assert.equal(approvedBody.policy_id, 'testnet-aa');
+    assert.equal(approvedBody.policy_id, 'testnet-sa');
     assert.ok(approvedBody.sponsorship_id);
     assert.equal(approvedBody.operation_hash, `0x${'44'.repeat(32)}`);
     assert.ok(approvedBody.approval_digest);
@@ -3027,7 +3027,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
           target_contract: `0x${'aa'.repeat(20)}`,
           method: 'executeUserOp',
@@ -3049,7 +3049,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
         body: JSON.stringify({
           network: 'mainnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
           target_contract: `0x${'aa'.repeat(20)}`,
           method: 'executeUserOp',
@@ -3070,7 +3070,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'rogue-dapp',
           target_contract: `0x${'aa'.repeat(20)}`,
           method: 'executeUserOp',
@@ -3094,7 +3094,7 @@ test('paymaster authorize enforces network-specific policy', async () => {
     process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS = snapshot.testnetAllowAccounts;
     process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS = snapshot.testnetBlockAccounts;
     process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS = snapshot.testnetAllowDapps;
-    process.env.AA_CORE_HASH_TESTNET = snapshot.genericAaCoreHash;
+    process.env.SA_CORE_HASH_TESTNET = snapshot.genericSaCoreHash;
     process.env.MORPHEUS_PAYMASTER_MAINNET_ENABLED = snapshot.mainnetEnabled;
   }
 });
@@ -3158,7 +3158,7 @@ test('relay response idempotency replays a result without replaying its sponsors
   assert.equal(signCalls, 1, 'a new request must not replay the consumed approval');
 });
 
-test('paymaster authorize can consult AA hook allowlist state', async () => {
+test('paymaster authorize can consult SA hook allowlist state', async () => {
   const snapshot = {
     testnetEnabled: process.env.MORPHEUS_PAYMASTER_TESTNET_ENABLED,
     testnetPolicyId: process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID,
@@ -3169,27 +3169,27 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
     testnetAllowAccounts: process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS,
     testnetBlockAccounts: process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS,
     testnetAllowDapps: process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS,
-    testnetAaCoreHash: process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH,
+    testnetSaCoreHash: process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH,
     testnetWhitelistHookHash: process.env.MORPHEUS_PAYMASTER_TESTNET_WHITELIST_HOOK_HASH,
     testnetMultiHookHash: process.env.MORPHEUS_PAYMASTER_TESTNET_MULTI_HOOK_HASH,
     testnetNeoRpcUrl: process.env.MORPHEUS_PAYMASTER_TESTNET_NEO_RPC_URL,
   };
 
-  const aaCoreHash = `0x${'aa'.repeat(20)}`;
+  const saCoreHash = `0x${'aa'.repeat(20)}`;
   const whitelistHookHash = `0x${'bb'.repeat(20)}`;
   const downstreamAllowed = `0x${'11'.repeat(20)}`;
   const downstreamDenied = `0x${'22'.repeat(20)}`;
 
   process.env.MORPHEUS_PAYMASTER_TESTNET_ENABLED = 'true';
-  process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-aa';
+  process.env.MORPHEUS_PAYMASTER_TESTNET_POLICY_ID = 'testnet-sa';
   process.env.MORPHEUS_PAYMASTER_TESTNET_MAX_GAS_UNITS = '500000';
-  process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS = aaCoreHash;
+  process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_TARGETS = saCoreHash;
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_USEROP_TARGETS = '';
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_METHODS = 'executeUserOp';
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS = '';
   process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS = '';
   process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS = 'demo-dapp';
-  process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH = aaCoreHash;
+  process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH = saCoreHash;
   process.env.MORPHEUS_PAYMASTER_TESTNET_WHITELIST_HOOK_HASH = whitelistHookHash;
   process.env.MORPHEUS_PAYMASTER_TESTNET_MULTI_HOOK_HASH = '';
   process.env.MORPHEUS_PAYMASTER_TESTNET_NEO_RPC_URL = 'https://neo-rpc.test';
@@ -3243,9 +3243,9 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
-          target_contract: aaCoreHash,
+          target_contract: saCoreHash,
           method: 'executeUserOp',
           userop_target_contract: downstreamAllowed,
           userop_method: 'claimRewards',
@@ -3257,7 +3257,7 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
     assert.equal(approved.status, 200);
     const approvedBody = await approved.json();
     assert.equal(approvedBody.approved, true);
-    assert.equal(approvedBody.onchain_policy.source, 'aa_hook');
+    assert.equal(approvedBody.onchain_policy.source, 'sa_hook');
     assert.equal(approvedBody.userop_target_contract, downstreamAllowed);
     assert.equal(approvedBody.userop_method, 'claimRewards');
 
@@ -3268,9 +3268,9 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
-          target_contract: aaCoreHash,
+          target_contract: saCoreHash,
           method: 'executeUserOp',
           estimated_gas_units: 120000,
           operation_hash: `0x${'66'.repeat(32)}`,
@@ -3288,9 +3288,9 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
         body: JSON.stringify({
           network: 'testnet',
           target_chain: 'neo_n3',
-          account_id: 'aa-test-account',
+          account_id: 'sa-test-account',
           dapp_id: 'demo-dapp',
-          target_contract: aaCoreHash,
+          target_contract: saCoreHash,
           method: 'executeUserOp',
           userop_target_contract: downstreamDenied,
           userop_method: 'claimRewards',
@@ -3314,7 +3314,7 @@ test('paymaster authorize can consult AA hook allowlist state', async () => {
     process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_ACCOUNTS = snapshot.testnetAllowAccounts;
     process.env.MORPHEUS_PAYMASTER_TESTNET_BLOCK_ACCOUNTS = snapshot.testnetBlockAccounts;
     process.env.MORPHEUS_PAYMASTER_TESTNET_ALLOW_DAPPS = snapshot.testnetAllowDapps;
-    process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH = snapshot.testnetAaCoreHash;
+    process.env.MORPHEUS_PAYMASTER_TESTNET_AA_CORE_HASH = snapshot.testnetSaCoreHash;
     process.env.MORPHEUS_PAYMASTER_TESTNET_WHITELIST_HOOK_HASH = snapshot.testnetWhitelistHookHash;
     process.env.MORPHEUS_PAYMASTER_TESTNET_MULTI_HOOK_HASH = snapshot.testnetMultiHookHash;
     process.env.MORPHEUS_PAYMASTER_TESTNET_NEO_RPC_URL = snapshot.testnetNeoRpcUrl;

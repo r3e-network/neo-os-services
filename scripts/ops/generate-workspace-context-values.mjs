@@ -144,10 +144,10 @@ function buildRequiredKeyList() {
     // Neo signers
     'NEO_TESTNET_WIF',
     'TEST_WIF',
-    'AA_TEST_WIF',
+    'SA_TEST_WIF',
     'ORACLE_TEST_WIF',
     'FLAGSHIP_LIVE_WIF',
-    'AA_RELAY_WIF',
+    'SA_RELAY_WIF',
     // Neo RPC
     'NEO_RPC_URL',
     // Feed providers
@@ -158,11 +158,11 @@ function buildRequiredKeyList() {
     'WEB3AUTH_JWKS_URL',
     'VITE_WEB3AUTH_CLIENT_ID',
     'VITE_WEB3AUTH_NETWORK',
-    // AA relay config
-    'AA_RELAY_RPC_URL',
+    // SA relay config
+    'SA_RELAY_RPC_URL',
     'VITE_AA_RELAY_RPC_URL',
     'VITE_AA_RELAY_URL',
-    'AA_RELAY_ALLOWED_HASH',
+    'SA_RELAY_ALLOWED_HASH',
   ];
 }
 
@@ -185,7 +185,7 @@ function main() {
   const oracleRoot = process.cwd();
   const siblingRoot = path.resolve(oracleRoot, '..');
 
-  const aaRoot = path.join(siblingRoot, 'neo-os-aa');
+  const saRoot = path.join(siblingRoot, 'neo-os-aa');
   const platformRoot = path.join(siblingRoot, 'neo-os-web');
 
   const oracleExtra = [
@@ -197,7 +197,7 @@ function main() {
     'apps/web/.env.local',
   ];
 
-  const aaExtra = ['frontend/.env.local', 'frontend/.env'];
+  const saExtra = ['frontend/.env.local', 'frontend/.env'];
 
   const platformExtra = ['platform/host-app/.env.local', 'platform/admin-console/.env.local'];
 
@@ -210,9 +210,9 @@ function main() {
       extraFiles: oracleExtra,
     })
   );
-  if (fs.existsSync(aaRoot)) {
+  if (fs.existsSync(saRoot)) {
     sections.push(
-      collectRepoSections({ title: 'neo-os-aa', repoRoot: aaRoot, extraFiles: aaExtra })
+      collectRepoSections({ title: 'neo-os-aa', repoRoot: saRoot, extraFiles: saExtra })
     );
   }
   if (fs.existsSync(platformRoot)) {

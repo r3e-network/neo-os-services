@@ -38,7 +38,7 @@ This repository owns gateway-layer (L3) services:
 
 ## What Must Never Be Added
 
-- **New contract sources**: Owned by neo-os-contracts (platform/app/Oracle) or neo-os-aa (AA) or
+- **New contract sources**: Owned by neo-os-contracts (platform/app/Oracle) or neo-os-aa (SA) or
   neo-os-did (NeoDID); the existing Morpheus sources stay here until their planned move
 - **Catalog writing**: Owned by neo-os-admin only
 - **Workspace registries**: Owned by neo-os-workspace (neo-os-web keeps enforced copy until v2 adoption)

@@ -185,7 +185,7 @@ const journeys = [
     title: 'NeoDID',
     icon: Fingerprint,
     summary:
-      'Bind Web2 or exchange identities, resolve a W3C DID document, issue unlinkable action tickets, and mint AA recovery tickets through the same shared kernel pipeline.',
+      'Bind Web2 or exchange identities, resolve a W3C DID document, issue unlinkable action tickets, and mint SA recovery tickets through the same shared kernel pipeline.',
     requestType: 'neodid_bind / neodid_action_ticket / neodid_recovery_ticket',
     steps: [
       {
@@ -196,13 +196,13 @@ const journeys = [
       },
       {
         title: 'Inspect the DID',
-        desc: 'Resolve the public DID document for the NeoDID service, a vault namespace, or an AA recovery namespace.',
+        desc: 'Resolve the public DID document for the NeoDID service, a vault namespace, or an SA recovery namespace.',
         href: '/launchpad/neodid-resolver',
         label: 'Open Resolver',
       },
       {
         title: 'Choose the flow',
-        desc: 'Pick binding, action ticket, or AA social recovery ticket based on your application.',
+        desc: 'Pick binding, action ticket, or SA social recovery ticket based on your application.',
         href: '/docs/use-cases',
         label: 'Use Cases',
       },
@@ -220,9 +220,9 @@ const journeys = [
       },
       {
         title: 'Register or consume',
-        desc: 'Store the binding in NeoDIDRegistry, consume an action ticket in a DApp, or consume a recovery ticket in an AA recovery verifier.',
-        href: '/docs/r/AA_SOCIAL_RECOVERY',
-        label: 'AA Recovery Spec',
+        desc: 'Store the binding in NeoDIDRegistry, consume an action ticket in a DApp, or consume a recovery ticket in an SA recovery verifier.',
+        href: '/docs/r/SA_SOCIAL_RECOVERY',
+        label: 'SA Recovery Spec',
       },
     ],
   },

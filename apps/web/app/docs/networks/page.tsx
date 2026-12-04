@@ -98,30 +98,30 @@ export default function DocsNetworks() {
         testnet: normalizeValue(testnet.neo_n3?.examples?.feed_reader, 'unassigned'),
       },
       {
-        label: 'AbstractAccount',
-        mainnet: normalizeValue(mainnet.neo_n3?.contracts?.abstract_account, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.contracts?.abstract_account, 'unassigned'),
+        label: 'SmartAccount',
+        mainnet: normalizeValue(mainnet.neo_n3?.contracts?.smart_account, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.contracts?.smart_account, 'unassigned'),
       },
       {
-        label: 'AA runtime label',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_runtime?.display_name, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_runtime?.display_name, 'unassigned'),
+        label: 'SA runtime label',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_runtime?.display_name, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_runtime?.display_name, 'unassigned'),
       },
       {
-        label: 'AA ABI generation',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_runtime?.abi_generation, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_runtime?.abi_generation, 'unassigned'),
+        label: 'SA ABI generation',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_runtime?.abi_generation, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_runtime?.abi_generation, 'unassigned'),
       },
       {
-        label: 'AA Web3AuthVerifier',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_verifiers?.web3auth, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_verifiers?.web3auth, 'deployment-specific'),
+        label: 'SA Web3AuthVerifier',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_verifiers?.web3auth, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_verifiers?.web3auth, 'deployment-specific'),
       },
       {
-        label: 'AA RecoveryVerifier',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_verifiers?.social_recovery, 'unassigned'),
+        label: 'SA RecoveryVerifier',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_verifiers?.social_recovery, 'unassigned'),
         testnet: normalizeValue(
-          testnet.neo_n3?.aa_verifiers?.social_recovery,
+          testnet.neo_n3?.sa_verifiers?.social_recovery,
           'deployment-specific'
         ),
       },
@@ -141,44 +141,44 @@ export default function DocsNetworks() {
         testnet: normalizeValue(testnet.neo_n3?.domains?.morpheus_datafeed, 'unassigned'),
       },
       {
-        label: 'AA NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.domains?.morpheus_aa, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.domains?.morpheus_aa, 'unassigned'),
+        label: 'SA NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.domains?.morpheus_sa, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.domains?.morpheus_sa, 'unassigned'),
       },
       {
-        label: 'AA Alias NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.domains?.morpheus_aa_alias, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.domains?.morpheus_aa_alias, 'unassigned'),
+        label: 'SA Alias NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.domains?.morpheus_sa_alias, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.domains?.morpheus_sa_alias, 'unassigned'),
       },
       {
-        label: 'AA Core NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.core, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.core, 'unassigned'),
+        label: 'SA Core NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.core, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.core, 'unassigned'),
       },
       {
-        label: 'AA Web3Auth NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.web3auth, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.web3auth, 'unassigned'),
+        label: 'SA Web3Auth NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.web3auth, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.web3auth, 'unassigned'),
       },
       {
-        label: 'AA Recovery NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.recovery, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.recovery, 'unassigned'),
+        label: 'SA Recovery NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.recovery, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.recovery, 'unassigned'),
       },
       {
-        label: 'AA Tee NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.tee, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.tee, 'unassigned'),
+        label: 'SA Tee NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.tee, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.tee, 'unassigned'),
       },
       {
-        label: 'AA Session NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.session, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.session, 'unassigned'),
+        label: 'SA Session NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.session, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.session, 'unassigned'),
       },
       {
-        label: 'AA MultiSig NNS',
-        mainnet: normalizeValue(mainnet.neo_n3?.aa_subdomains?.multisig, 'unassigned'),
-        testnet: normalizeValue(testnet.neo_n3?.aa_subdomains?.multisig, 'unassigned'),
+        label: 'SA MultiSig NNS',
+        mainnet: normalizeValue(mainnet.neo_n3?.sa_subdomains?.multisig, 'unassigned'),
+        testnet: normalizeValue(testnet.neo_n3?.sa_subdomains?.multisig, 'unassigned'),
       },
       {
         label: 'NeoDID NNS',
@@ -274,7 +274,7 @@ export default function DocsNetworks() {
         }}
       >
         Canonical mainnet and testnet publication status for NeoOS Oracle (deployed as
-        MorpheusOracle), DataFeed, NeoDID, and AA integration anchors. The selected runtime is{' '}
+        MorpheusOracle), DataFeed, NeoDID, and SA integration anchors. The selected runtime is{' '}
         <code>{selectedKey}</code>, but this page shows both networks side-by-side so addresses and
         domains do not get mixed. Oracle and DataFeed CVMs are shared across both networks; the
         network boundary is path-driven and config-driven rather than VM-driven.
@@ -386,19 +386,19 @@ export default function DocsNetworks() {
             contracts used by the published live probes.
           </li>
           <li>
-            <code>AA runtime label</code> is the canonical product name; raw manifest-name suffixes
+            <code>SA runtime label</code> is the canonical product name; raw manifest-name suffixes
             stay in low-level deployment logs only.
           </li>
           <li>Oracle and DataFeed CVM ids intentionally match across mainnet and testnet rows.</li>
           <li>
-            Mainnet AA ecosystem contracts are now also published under <code>smartwallet.neo</code>{' '}
+            Mainnet SA ecosystem contracts are now also published under <code>smartwallet.neo</code>{' '}
             subdomains for direct verifier / hook discovery.
           </li>
           <li>
-            <code>aa.morpheus.neo</code> is kept as a compatibility alias;{' '}
-            <code>smartwallet.neo</code> remains the primary AA public domain.
+            <code>sa.morpheus.neo</code> is kept as a compatibility alias;{' '}
+            <code>smartwallet.neo</code> remains the primary SA public domain.
           </li>
-          <li>Testnet AA currently has a published core hash but no NNS alias.</li>
+          <li>Testnet SA currently has a published core hash but no NNS alias.</li>
           <li>
             Testnet NeoDIDRegistry remains unpublished in the canonical registry until a stable
             shared deployment is intentionally promoted.

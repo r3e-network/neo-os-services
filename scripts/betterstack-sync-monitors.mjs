@@ -46,14 +46,14 @@ const desired = [
     check_frequency: 300,
   },
   {
-    pronounceable_name: 'morpheus-aa-home',
+    pronounceable_name: 'morpheus-sa-home',
     url: 'https://aa.neoos.network/',
     monitor_type: 'expected_status_code',
     expected_status_codes: [200],
     check_frequency: 300,
   },
   {
-    pronounceable_name: 'morpheus-aa-identity',
+    pronounceable_name: 'morpheus-sa-identity',
     url: 'https://aa.neoos.network/identity',
     monitor_type: 'expected_status_code',
     expected_status_codes: [200],

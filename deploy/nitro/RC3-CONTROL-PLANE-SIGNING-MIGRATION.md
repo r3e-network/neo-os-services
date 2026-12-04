@@ -4,7 +4,7 @@
 **Severity:** CRITICAL (per `TEE-CONFIDENTIALITY-GAPS.md`, RC3)
 **Owner:** Oracle infrastructure
 **Related:** `KMS-ATTESTATION-DESIGN.md` (Phase C, deployed 2026-06-15),
-`TEE-CONFIDENTIALITY-GAPS.md`, `AA-EDGE-MIGRATION-RUNBOOK.md`,
+`TEE-CONFIDENTIALITY-GAPS.md`, `SA-EDGE-MIGRATION-RUNBOOK.md`,
 `PHASE-D-EVM-IN-TEE.md`
 
 ---

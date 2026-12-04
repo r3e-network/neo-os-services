@@ -166,7 +166,7 @@ function resolveWorkspaceRoots(oracleRoot) {
     repoName: 'neo-os-web',
     worktreeName: oracleRepo.worktreeName,
   });
-  const aaRepo = resolveSiblingRepoRoot({
+  const saRepo = resolveSiblingRepoRoot({
     workspaceRoot,
     repoName: 'neo-os-aa',
     worktreeName: oracleRepo.worktreeName,
@@ -178,8 +178,8 @@ function resolveWorkspaceRoots(oracleRoot) {
     workspaceRoot,
     platformRoot: platformRepo.root,
     platformCanonicalRoot: platformRepo.canonicalRoot,
-    aaRoot: aaRepo.root,
-    aaCanonicalRoot: aaRepo.canonicalRoot,
+    saRoot: saRepo.root,
+    saCanonicalRoot: saRepo.canonicalRoot,
   };
 }
 
@@ -222,10 +222,10 @@ export function buildWorkspaceValidationData({
 
   const neoTestnetWif = resolveActorWif('NEO_TESTNET_WIF', platformEnv);
   const flagshipLiveWif = resolveActorWif('FLAGSHIP_LIVE_WIF', platformEnv);
-  const aaTestWif = resolveActorWif('AA_TEST_WIF', platformEnv) || neoTestnetWif;
+  const saTestWif = resolveActorWif('SA_TEST_WIF', platformEnv) || neoTestnetWif;
   const oracleTestWif =
     resolveActorWif('ORACLE_TEST_WIF', platformEnv) ||
-    aaTestWif ||
+    saTestWif ||
     flagshipLiveWif ||
     neoTestnetWif;
   const runtimeRelayer = resolveNetworkSignerMaterial({
@@ -308,7 +308,7 @@ export function buildWorkspaceValidationData({
     roots: {
       services: roots.oracleRoot,
       oracle: roots.oracleRoot,
-      aa: roots.aaRoot,
+      sa: roots.saRoot,
       platform: roots.platformRoot,
       miniapps: roots.platformRoot,
     },
@@ -331,9 +331,9 @@ export function buildWorkspaceValidationData({
         trimString(networkRegistry?.neo_n3?.examples?.oracle_callback_consumer || '') ||
         trimString(networkRegistry?.neo_n3?.contracts?.oracle_callback_consumer || ''),
     },
-    aa: {
-      core_hash_testnet: trimString(networkRegistry?.neo_n3?.contracts?.abstract_account || ''),
-      verifier_hash_testnet: trimString(networkRegistry?.neo_n3?.aa_verifiers?.web3auth || ''),
+    sa: {
+      core_hash_testnet: trimString(networkRegistry?.neo_n3?.contracts?.smart_account || ''),
+      verifier_hash_testnet: trimString(networkRegistry?.neo_n3?.sa_verifiers?.web3auth || ''),
       paymaster_app_id: paymasterAppId,
       paymaster_account_id:
         trimString(process.env.PAYMASTER_ACCOUNT_ID) ||
@@ -342,12 +342,12 @@ export function buildWorkspaceValidationData({
   };
 
   const secretEnv = compactSecretEnv({
-    TEST_WIF: aaTestWif,
-    TEST_PRIVATE_KEY: derivePrivateKeyFromWif(aaTestWif),
+    TEST_WIF: saTestWif,
+    TEST_PRIVATE_KEY: derivePrivateKeyFromWif(saTestWif),
     NEO_TESTNET_WIF: neoTestnetWif,
     NEO_TESTNET_PRIVATE_KEY: derivePrivateKeyFromWif(neoTestnetWif),
     FLAGSHIP_LIVE_WIF: flagshipLiveWif,
-    AA_TEST_WIF: aaTestWif,
+    SA_TEST_WIF: saTestWif,
     ORACLE_TEST_WIF: oracleTestWif,
     ORACLE_TEST_PRIVATE_KEY: derivePrivateKeyFromWif(oracleTestWif),
     ORACLE_RUNTIME_RELAYER_WIF: runtimeRelayer.wif,

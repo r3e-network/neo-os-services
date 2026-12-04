@@ -275,7 +275,7 @@ fn image_enrollment_requires_exact_pin_full_profile_and_admin_only() {
     for pin in [
         "00".repeat(32),
         "11".repeat(32),
-        "AA".repeat(32),
+        "SA".repeat(32),
         "short".into(),
     ] {
         assert!(ValidatedGenesisEnrollment::load_pinned_file(&path, &pin, &profile).is_err());

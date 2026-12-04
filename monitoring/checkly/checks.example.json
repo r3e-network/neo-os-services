@@ -1,13 +1,13 @@
 {
   "browser_checks": [
     {
-      "name": "aa-home",
-      "url": "https://aa.example.com/",
+      "name": "sa-home",
+      "url": "https://sa.example.com/",
       "assert_text": "Smart Wallets That Never Lock You Out"
     },
     {
-      "name": "aa-identity",
-      "url": "https://aa.example.com/identity",
+      "name": "sa-identity",
+      "url": "https://sa.example.com/identity",
       "assert_text": "Web3Auth / NeoDID Workspace"
     },
     {

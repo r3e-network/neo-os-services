@@ -27,16 +27,16 @@
       "morpheus_oracle": "morpheus-oracle.miniapp.neo",
       "morpheus_callback_consumer": "morpheus-callback-consumer.miniapp.neo",
       "morpheus_datafeed": "morpheus-datafeed.miniapp.neo",
-      "morpheus_aa": "morpheus-aa.miniapp.neo",
-      "morpheus_aa_alias": "morpheus-aa-alias.miniapp.neo",
+      "morpheus_sa": "morpheus-sa.miniapp.neo",
+      "morpheus_sa_alias": "morpheus-sa-alias.miniapp.neo",
       "morpheus_neodid": "morpheus-neodid.miniapp.neo"
     },
-    "aa_subdomains": {
-      "core": "aa-core.miniapp.neo",
-      "web3auth": "aa-web3auth.miniapp.neo",
-      "recovery": "aa-recovery.miniapp.neo",
+    "sa_subdomains": {
+      "core": "sa-core.miniapp.neo",
+      "web3auth": "sa-web3auth.miniapp.neo",
+      "recovery": "sa-recovery.miniapp.neo",
       "tee": "teeverifier.smartwallet.neo",
-      "session": "aa-session.miniapp.neo",
+      "session": "sa-session.miniapp.neo",
       "webauthn": "webauthn.smartwallet.neo",
       "multisig": "multisig.smartwallet.neo",
       "subscription": "subscription.smartwallet.neo",
@@ -45,21 +45,21 @@
       "daily_limit_hook": "dailylimit.smartwallet.neo",
       "token_hook": "tokenhook.smartwallet.neo",
       "multi_hook": "multihook.smartwallet.neo",
-      "market": "aa-market.miniapp.neo",
-      "paymaster": "aa-paymaster.miniapp.neo"
+      "market": "sa-market.miniapp.neo",
+      "paymaster": "sa-paymaster.miniapp.neo"
     },
     "contracts": {
       "platform_registry": "0x2cac9aba4db53fdb92b68e09e49349a2a1f08381",
       "morpheus_oracle": "0xf54d8584ef82315c1800373272ab08ae0db2d5ef",
       "oracle_callback_consumer": "0xe1226268f2fe08bea67fb29e1c8fda0d7c8e9844",
       "morpheus_datafeed": "0x03013f49c42a14546c8bbe58f9d434c3517fccab",
-      "abstract_account": "0x0268a387913b250166ddec032b03332690a1ef78",
+      "smart_account": "0x0268a387913b250166ddec032b03332690a1ef78",
       "morpheus_neodid": "0xb81f31ea81e279793b30411b82c2e82078b63105",
-      "aa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
-      "aa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf",
+      "sa_address_market": "0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69",
+      "sa_paymaster": "0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf",
       "matrix_nameservice": "0x994c3cbe0d8641b9c911452c37191de8dd9f5f4e"
     },
-    "aa_runtime": {
+    "sa_runtime": {
       "display_name": "UnifiedSmartWalletV3",
       "abi_generation": "v3",
       "core_deploy_tx": "0x029403034a14cd86f956c6e52dbd253476b3a70c3cfa41444c36255078d4ca11",
@@ -68,7 +68,7 @@
       "legacy_core_hash": "0x9742b4ed62a84a886f404d36149da6147528ee33",
       "legacy_core_update_tx": "0xb0e163734ffd0641b44c6091f373f0b09acdde03c693f465c97e6659f2dda035"
     },
-    "aa_verifiers": {
+    "sa_verifiers": {
       "web3auth": "0xf5c452cd4ba29dcdc47026383568c0d8b38d9272",
       "social_recovery": "0xfb3f605fc6bcd59d265d7c18230093d7dc24ac26",
       "session_key": "0x63d6a10d388dd4885bc42ba69593734476f47151"

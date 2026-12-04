@@ -1,7 +1,7 @@
 # oracle.meshmini.app / edge.meshmini.app restoration — RUNBOOK (artifacts, NOT deployed)
 
 **Status: design + analysis prepared, NOT deployed.** This is the follow-up to the
-in-TEE execution-edge migration (see `../../nitro/AA-EDGE-MIGRATION-RUNBOOK.md`).
+in-TEE execution-edge migration (see `../../nitro/SA-EDGE-MIGRATION-RUNBOOK.md`).
 Nothing here changes live behavior until an operator runs the steps below.
 
 **Observed 2026-09-28 (read-only probes):** the live worker already maps the legacy
@@ -46,9 +46,9 @@ an unprefixed answer from the previous deployment for up to its TTL (15 s for
 ## Problem
 
 `oracle.meshmini.app` / `edge.meshmini.app` are served by the `morpheus-edge-gateway`
-worker (`worker.mjs`), which proxies the FULL public oracle/AA API to its origin vars.
+worker (`worker.mjs`), which proxies the FULL public oracle/SA API to its origin vars.
 Those vars currently point at the **dead Vercel `emergency-runtime` placeholder** (and
-the retired Phala feed CVM), so every public oracle/AA call to those hostnames is
+the retired Phala feed CVM), so every public oracle/SA call to those hostnames is
 degraded:
 
 ```

@@ -25,31 +25,31 @@ test('public network registry export exposes canonical Morpheus runtime metadata
     'COINPAPRIKA',
   ]);
   assert.equal(registry.testnet.morpheus.datafeedAttestationExplorerUrl, '');
-  assert.equal(registry.mainnet.contracts.aaCore, '0x0268a387913b250166ddec032b03332690a1ef78');
+  assert.equal(registry.mainnet.contracts.saCore, '0x0268a387913b250166ddec032b03332690a1ef78');
   assert.equal(
-    registry.mainnet.contracts.aaWeb3AuthVerifier,
+    registry.mainnet.contracts.saWeb3AuthVerifier,
     '0xf5c452cd4ba29dcdc47026383568c0d8b38d9272'
   );
   assert.equal(
-    registry.mainnet.contracts.aaSessionKeyVerifier,
+    registry.mainnet.contracts.saSessionKeyVerifier,
     '0x63d6a10d388dd4885bc42ba69593734476f47151'
   );
   assert.equal(
-    registry.mainnet.contracts.aaSocialRecoveryVerifier,
+    registry.mainnet.contracts.saSocialRecoveryVerifier,
     '0xfb3f605fc6bcd59d265d7c18230093d7dc24ac26'
   );
   assert.equal(
-    registry.mainnet.contracts.aaAddressMarket,
+    registry.mainnet.contracts.saAddressMarket,
     '0xae7afe3a85ab08bfd1d4907b35ae8b80c75b3a69'
   );
   assert.equal(
-    registry.mainnet.contracts.aaPaymaster,
+    registry.mainnet.contracts.saPaymaster,
     '0xa0defa2bc6d7a71ba1e237149287c8ca4ff46caf'
   );
   // Contract NNS bindings live under miniapp.neo / neoos.neo; the pre-migration
   // names (paymaster.smartwallet.neo, callback.morpheus.neo) are not policy-compliant
   // and are what the on-chain migration moved off.
-  assert.equal(registry.mainnet.domains.aaPaymaster, 'aa-paymaster.miniapp.neo');
+  assert.equal(registry.mainnet.domains.saPaymaster, 'sa-paymaster.miniapp.neo');
   assert.equal(registry.mainnet.domains.callbackConsumer, 'morpheus-callback-consumer.miniapp.neo');
   assert.equal(
     registry.mainnet.contracts.oracleCallbackConsumer,
@@ -64,11 +64,11 @@ test('public network registry export exposes canonical Morpheus runtime metadata
     '0x0ac1fa9cdcb66c1672f0642f62d767902f460f2b'
   );
   assert.equal(
-    registry.testnet.contracts.aaSessionKeyVerifier,
+    registry.testnet.contracts.saSessionKeyVerifier,
     '0x63d6a10d388dd4885bc42ba69593734476f47151'
   );
   assert.equal(
-    registry.testnet.contracts.aaSocialRecoveryVerifier,
+    registry.testnet.contracts.saSocialRecoveryVerifier,
     '0xfb3f605fc6bcd59d265d7c18230093d7dc24ac26'
   );
 });
