@@ -23,10 +23,22 @@ useDefault = true
 # a human. neo-os-web's deploy/scripts/audit_secret_material.mjs:15-27
 # explains exactly this hole.
 
+# The WIF boundary design (tuned 2026-12-05 with gitleaks 8.30.1 against
+# measured full histories): `[KLc]` covers the testnet prefix — a 0xEF-payload
+# WIF always starts with `c`, so the earlier `[KL]` missed every testnet key.
+# The left boundary excludes base64's `+` and `/`: SRI digests
+# (`integrity="sha512-…"`), data URLs and JWT segments are base64, and a
+# 52-char window starting with `c` inside one matched 204 times across
+# neo-os-web's full history with the unqualified class, once with this one —
+# every checksum-valid WIF still matches. The right boundary is the zero-width
+# `\b` on purpose: gitleaks scans non-overlapping fragments, so a consuming
+# right boundary swallowed the newline between lines and every SECOND key of a
+# one-key-per-line leak list went unreported.
+
 [[rules]]
 id = "neo-wif-private-key"
-description = "Neo private key in Wallet Import Format"
-regex = '''(?:^|[^0-9A-Za-z])[KL][1-9A-HJ-NP-Za-km-z]{51}(?:[^0-9A-Za-z]|$)'''
+description = "Neo private key in Wallet Import Format (N3 mainnet K/L, testnet c)"
+regex = '''(?:^|[^0-9A-Za-z+/])[KLc][1-9A-HJ-NP-Za-km-z]{51}\b'''
 tags = ["neo", "private-key", "wif"]
 severity = "CRITICAL"
 
