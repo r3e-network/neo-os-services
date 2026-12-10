@@ -29,7 +29,7 @@ import {
  * traffic; do not regenerate it without a coordinated format rotation.
  *
  * The same vector is replayed by the consumer-repo drift guards
- * (neo-os-devpack shared/test, neo-abstract-account
+ * (neo-os-devpack shared/test, neo-os-aa
  * sdk/js/tests), so all three repos pin identical bytes.
  */
 const sharedVector = JSON.parse(

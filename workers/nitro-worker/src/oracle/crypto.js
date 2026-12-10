@@ -330,7 +330,7 @@ function namesTargetChain(label) {
  * no Morpheus network, so the ref is looked up under this worker's network, the
  * rule the enclave host applies when it signs a recovery ticket. Any other
  * explicit label goes through the strict resolvePayloadNetwork. Recognized
- * AA-v3/v4 callback/result encodings carry an opaque signed AA network label
+ * SA-v3/v4 callback/result encodings carry an opaque signed SA network label
  * instead; their refs stay in the worker deployment and all deployment aliases
  * must agree with it. The ticket payload itself is never rewritten.
  */
@@ -340,7 +340,7 @@ function resolveEncryptedRefNetwork(payload, { networkNamesChainFamily = false }
   );
   const encoding = trimString(payload?.callback_encoding || payload?.result_encoding || '');
   if (encoding === 'neo_n3_action_v4') {
-    // Match native JSON assertions before any String coercion. The opaque AA
+    // Match native JSON assertions before any String coercion. The opaque SA
     // text stays untouched; only the deployment aliases identify this worker.
     for (const key of ['network', 'morpheus_network', 'runtime_network', 'environment']) {
       if (!Object.hasOwn(payload, key)) continue;
@@ -355,7 +355,7 @@ function resolveEncryptedRefNetwork(payload, { networkNamesChainFamily = false }
     return workerNetwork;
   }
   if (encoding === 'neo_n3_action_v3' || encoding === 'neo_n3_recovery_v3') {
-    // AA network text is an opaque signed domain, never a storage deployment.
+    // SA network text is an opaque signed domain, never a storage deployment.
     // Check every actual deployment assertion; do not let first-alias wins
     // hide a conflict or use a ticket label to read another deployment's refs.
     for (const key of ['morpheus_network', 'runtime_network', 'environment']) {

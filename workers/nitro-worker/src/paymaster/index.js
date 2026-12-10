@@ -64,8 +64,8 @@ function resolvePaymasterPolicy(network) {
     allowDapps: parseCsv(env(`MORPHEUS_PAYMASTER_${upper}_ALLOW_DAPPS`)).map((entry) =>
       entry.toLowerCase()
     ),
-    aaCoreHash: normalizeHexHash(
-      env(`MORPHEUS_PAYMASTER_${upper}_AA_CORE_HASH`) || envForNetwork(network, 'AA_CORE_HASH')
+    saCoreHash: normalizeHexHash(
+      env(`MORPHEUS_PAYMASTER_${upper}_AA_CORE_HASH`) || envForNetwork(network, 'SA_CORE_HASH')
     ),
     whitelistHookHash: normalizeHexHash(env(`MORPHEUS_PAYMASTER_${upper}_WHITELIST_HOOK_HASH`)),
     multiHookHash: normalizeHexHash(env(`MORPHEUS_PAYMASTER_${upper}_MULTI_HOOK_HASH`)),
@@ -162,23 +162,23 @@ function hash160Arg(value) {
   return { type: 'Hash160', value: normalizeHexHash(value) };
 }
 
-async function evaluateOnChainAAPolicy(policy, normalized) {
+async function evaluateOnChainSAPolicy(policy, normalized) {
   if (
     !policy.neoRpcUrl ||
-    !policy.aaCoreHash ||
+    !policy.saCoreHash ||
     !normalized.account_id ||
     !normalized.userop_target_contract
   ) {
-    return { checked: false, approved: null, reason: 'aa on-chain policy not configured' };
+    return { checked: false, approved: null, reason: 'sa on-chain policy not configured' };
   }
 
-  const hookResult = await invokeNeoRead(policy.neoRpcUrl, policy.aaCoreHash, 'getHook', [
+  const hookResult = await invokeNeoRead(policy.neoRpcUrl, policy.saCoreHash, 'getHook', [
     hash160Arg(normalized.account_id),
   ]);
   const hookHashRaw = stackItemToValue(hookResult?.stack?.[0]);
   const hookHash = normalizeHexHash(hookHashRaw);
   if (!hookHash) {
-    return { checked: false, approved: null, reason: 'aa account has no hook configured' };
+    return { checked: false, approved: null, reason: 'sa account has no hook configured' };
   }
 
   let whitelistHook = '';
@@ -201,7 +201,7 @@ async function evaluateOnChainAAPolicy(policy, normalized) {
   }
 
   if (!whitelistHook) {
-    return { checked: false, approved: null, reason: 'aa whitelist hook not active for account' };
+    return { checked: false, approved: null, reason: 'sa whitelist hook not active for account' };
   }
 
   const verdictResult = await invokeNeoRead(policy.neoRpcUrl, whitelistHook, 'isWhitelisted', [
@@ -212,7 +212,7 @@ async function evaluateOnChainAAPolicy(policy, normalized) {
   return {
     checked: true,
     approved,
-    reason: approved ? '' : 'userop_target_contract is not allowlisted by AA hook',
+    reason: approved ? '' : 'userop_target_contract is not allowlisted by SA hook',
     hook: whitelistHook,
   };
 }
@@ -294,8 +294,8 @@ async function evaluatePaymasterAuthorization(payload = {}) {
 
   const requiresOnChainPolicy = Boolean(policy.whitelistHookHash || policy.multiHookHash);
   const onChainPolicy = requiresOnChainPolicy
-    ? await evaluateOnChainAAPolicy(policy, normalized)
-    : { checked: false, approved: null, reason: 'on-chain AA hook policy not enabled' };
+    ? await evaluateOnChainSAPolicy(policy, normalized)
+    : { checked: false, approved: null, reason: 'on-chain SA hook policy not enabled' };
   if (
     normalized.userop_target_contract &&
     policy.allowUserOpTargets.length === 0 &&
@@ -308,8 +308,8 @@ async function evaluatePaymasterAuthorization(payload = {}) {
       policy,
       normalized,
       onChainPolicy.checked
-        ? onChainPolicy.reason || 'AA hook policy denied sponsorship'
-        : `required AA hook policy was not checked: ${onChainPolicy.reason || 'missing context'}`
+        ? onChainPolicy.reason || 'SA hook policy denied sponsorship'
+        : `required SA hook policy was not checked: ${onChainPolicy.reason || 'missing context'}`
     );
   }
 
@@ -340,7 +340,7 @@ async function evaluatePaymasterAuthorization(payload = {}) {
     },
     onchain_policy: onChainPolicy.checked
       ? {
-          source: 'aa_hook',
+          source: 'sa_hook',
           hook: onChainPolicy.hook || null,
         }
       : null,

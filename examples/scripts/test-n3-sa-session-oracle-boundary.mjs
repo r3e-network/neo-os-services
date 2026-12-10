@@ -19,11 +19,11 @@ import {
   withRetries,
 } from './common.mjs';
 
-const aaRepoRoot = path.resolve(
+const saRepoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../neo-os-aa'
 );
-const AA_BUILD_DIR = path.resolve(aaRepoRoot, 'contracts/bin/v3');
+const SA_BUILD_DIR = path.resolve(saRepoRoot, 'contracts/bin/v3');
 
 const GAS_HASH = '0xd2a4cff31913016155e38e474a2c06d08be276cf';
 const execFileAsync = promisify(execFile);
@@ -166,7 +166,7 @@ function decodeCallbackArray(item) {
   };
 }
 
-async function loadContractArtifacts(baseName, buildDir = AA_BUILD_DIR) {
+async function loadContractArtifacts(baseName, buildDir = SA_BUILD_DIR) {
   const nefPath = path.join(buildDir, `${baseName}.nef`);
   const manifestPath = path.join(buildDir, `${baseName}.manifest.json`);
   const [nefBytes, manifestRaw] = await Promise.all([
@@ -217,7 +217,7 @@ async function deployContract(
   networkMagic,
   baseName,
   suffix,
-  buildDir = AA_BUILD_DIR
+  buildDir = SA_BUILD_DIR
 ) {
   const { nef, manifestJson } = await loadContractArtifacts(baseName, buildDir);
   const uniqueManifest = sc.ContractManifest.fromJson({
@@ -575,7 +575,7 @@ async function main() {
     networkMagic,
     'UnifiedSmartWalletV3',
     suffix,
-    AA_BUILD_DIR
+    SA_BUILD_DIR
   );
   const sessionVerifier = await deployContract(
     rpcClient,
@@ -584,7 +584,7 @@ async function main() {
     networkMagic,
     'SessionKeyVerifier',
     suffix,
-    AA_BUILD_DIR
+    SA_BUILD_DIR
   );
   const consumer = { hash: consumerHash };
   const feeStatus = await refreshRequesterCredit(20);
@@ -652,7 +652,7 @@ async function main() {
       network_magic: networkMagic,
       oracle_hash: oracleHash,
       callback_consumer_hash: consumerHash,
-      aa_core_hash: core.hash,
+      sa_core_hash: core.hash,
       session_verifier_hash: sessionVerifier.hash,
       account_id: normalizeHash(accountId),
       status: 'pending_config_timelock',
@@ -662,14 +662,14 @@ async function main() {
       request_fee_status: feeStatus,
     };
     const markdownReport = [
-      '# N3 AA Session-Key Oracle Boundary Validation',
+      '# N3 SA Session-Key Oracle Boundary Validation',
       '',
       `Date: ${generatedAt}`,
       '',
       '## Result',
       '',
       '- Status: `pending_config_timelock`',
-      `- AA core: \`${core.hash}\``,
+      `- SA core: \`${core.hash}\``,
       `- Session verifier: \`${sessionVerifier.hash}\``,
       `- Account id: \`${accountId}\``,
       `- setSessionKey tx: \`${setSessionCall.txid}\``,
@@ -677,11 +677,11 @@ async function main() {
       '',
       '## Conclusion',
       '',
-      'The production AA v3 contract correctly places verifier maintenance calls behind the 24 hour configuration timelock. The session-key success path must be resumed after this unlock time using the same deployed core and account.',
+      'The production SA v3 contract correctly places verifier maintenance calls behind the 24 hour configuration timelock. The session-key success path must be resumed after this unlock time using the same deployed core and account.',
       '',
     ].join('\n');
     const artifacts = await writeValidationArtifacts({
-      baseName: 'n3-aa-session-oracle-boundary',
+      baseName: 'n3-sa-session-oracle-boundary',
       network: 'testnet',
       generatedAt,
       jsonReport,
@@ -839,7 +839,7 @@ async function main() {
     network_magic: networkMagic,
     oracle_hash: oracleHash,
     callback_consumer_hash: consumerHash,
-    aa_core_hash: core.hash,
+    sa_core_hash: core.hash,
     session_verifier_hash: sessionVerifier.hash,
     oracle_consumer_hash: consumer.hash,
     account_id: normalizeHash(accountId),
@@ -861,17 +861,17 @@ async function main() {
   };
 
   const markdownReport = [
-    '# N3 AA Session-Key Oracle Boundary Validation',
+    '# N3 SA Session-Key Oracle Boundary Validation',
     '',
     `Date: ${generatedAt}`,
     '',
     '## Scope',
     '',
-    'This probe validates that a V3 AA session key can successfully call a Morpheus-enabled downstream consumer through the allowed target/method pair, but cannot escalate to a different target contract or a different method.',
+    'This probe validates that a V3 SA session key can successfully call a Morpheus-enabled downstream consumer through the allowed target/method pair, but cannot escalate to a different target contract or a different method.',
     '',
     '## Result',
     '',
-    `- AA core: \`${core.hash}\``,
+    `- SA core: \`${core.hash}\``,
     `- Session verifier: \`${sessionVerifier.hash}\``,
     `- Execute tx: \`${success.txid}\``,
     `- Oracle request id: \`${requestId}\``,
@@ -881,12 +881,12 @@ async function main() {
     '',
     '## Conclusion',
     '',
-    "A session key scoped to the temporary consumer's `requestBuiltinProviderPrice` method can execute the intended downstream Morpheus Oracle call, but cannot be reused for a different target contract or a different method. This closes the core AA-session-key-to-Morpheus-Oracle boundary gap on testnet.",
+    "A session key scoped to the temporary consumer's `requestBuiltinProviderPrice` method can execute the intended downstream Morpheus Oracle call, but cannot be reused for a different target contract or a different method. This closes the core SA-session-key-to-Morpheus-Oracle boundary gap on testnet.",
     '',
   ].join('\n');
 
   const artifacts = await writeValidationArtifacts({
-    baseName: 'n3-aa-session-oracle-boundary',
+    baseName: 'n3-sa-session-oracle-boundary',
     network: 'testnet',
     generatedAt,
     jsonReport,
@@ -899,7 +899,7 @@ async function main() {
         ...artifacts,
         execute_txid: success.txid,
         request_id: String(requestId),
-        aa_core_hash: core.hash,
+        sa_core_hash: core.hash,
         session_verifier_hash: sessionVerifier.hash,
       },
       null,

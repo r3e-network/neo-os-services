@@ -26,24 +26,24 @@
         "callback_boundary": "examples/deployments/n3-callback-boundary.testnet.latest.json",
         "encrypted_ref_boundary": "examples/deployments/n3-encrypted-ref-boundary.testnet.latest.json",
         "fulfillment_replay": "examples/deployments/n3-fulfillment-replay.testnet.latest.json",
-        "aa_session_oracle_boundary": "examples/deployments/n3-aa-session-oracle-boundary.testnet.latest.json",
-        "aa_paymaster_automation_oracle": "examples/deployments/n3-aa-paymaster-automation-oracle.testnet.latest.json",
+        "sa_session_oracle_boundary": "examples/deployments/n3-sa-session-oracle-boundary.testnet.latest.json",
+        "sa_paymaster_automation_oracle": "examples/deployments/n3-sa-paymaster-automation-oracle.testnet.latest.json",
         "integrated_attack_regression": "examples/deployments/n3-integrated-attack-regression.testnet.latest.json",
         "control_plane_smoke": "examples/deployments/control-plane-smoke.testnet.latest.json"
       }
     },
-    "neo-abstract-account": {
+    "neo-os-aa": {
       "core_validation": [
-        "dotnet test neo-abstract-account.sln -c Release --nologo",
+        "dotnet test neo-os-aa.sln -c Release --nologo",
         "npm --prefix frontend test -- --run",
         "npm --prefix frontend run build",
         "npm --prefix sdk/js test",
         "npm --prefix sdk/js run testnet:validate"
       ],
       "latest_reports": {
-        "validation_suite": "../neo-abstract-account/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
-        "plugin_matrix": "../neo-abstract-account/sdk/docs/reports/v3-testnet-plugin-matrix.latest.json",
-        "paymaster_policy": "../neo-abstract-account/sdk/docs/reports/v3-testnet-paymaster-policy.latest.json"
+        "validation_suite": "../neo-os-aa/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
+        "plugin_matrix": "../neo-os-aa/sdk/docs/reports/v3-testnet-plugin-matrix.latest.json",
+        "paymaster_policy": "../neo-os-aa/sdk/docs/reports/v3-testnet-paymaster-policy.latest.json"
       }
     },
     "neo-miniapps-platform": {
@@ -85,10 +85,10 @@
   "shared_testnet_contracts": {
     "oracle": "0x4b882e94ed766807c4fd728768f972e13008ad52",
     "datafeed": "0x9bea75cf702f6afc09125aa6d22f082bfd2ee064",
-    "aa_core": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
-    "aa_web3auth_verifier": "0x7147f9a508594a7656a25f45d0a7a7dede7c227f",
-    "aa_session_key_verifier": "0x63d6a10d388dd4885bc42ba69593734476f47151",
-    "aa_recovery_verifier": "0xfb3f605fc6bcd59d265d7c18230093d7dc24ac26"
+    "sa_core": "0xdbf38e7b2117186bf7a5e17ead702322c0c5b6f2",
+    "sa_web3auth_verifier": "0x7147f9a508594a7656a25f45d0a7a7dede7c227f",
+    "sa_session_key_verifier": "0x63d6a10d388dd4885bc42ba69593734476f47151",
+    "sa_recovery_verifier": "0xfb3f605fc6bcd59d265d7c18230093d7dc24ac26"
   },
   "notes": [
     "Oracle testnet encryption key drift was corrected; on-chain and runtime keys now match.",

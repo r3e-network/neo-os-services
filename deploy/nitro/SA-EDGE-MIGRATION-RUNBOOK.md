@@ -1,4 +1,4 @@
-# AA / confidential execution-runtime edge migration — RUNBOOK
+# SA / confidential execution-runtime edge migration — RUNBOOK
 
 **Status: DEPLOYED LIVE (2026-06-15).** The confidential execution plane now runs in
 the AWS Nitro TEE. The steps below are kept as the canonical procedure + rollback
@@ -45,7 +45,7 @@ a later EIF (needs caller-path verification of the relayer/feed-pusher
 
 **Still on the dead placeholder (separate, larger follow-up — NOT this migration):**
 `oracle.meshmini.app` / `edge.meshmini.app` (the `morpheus-edge-gateway` worker) is a
-**full public oracle/AA API proxy** (`/providers`, `/feeds/*`, `/oracle/public-key`,
+**full public oracle/SA API proxy** (`/providers`, `/feeds/*`, `/oracle/public-key`,
 `/keys/derived`, `/paymaster/*`, `/relay/*`, `/vrf/*`, …) and still points its
 `MORPHEUS_ORIGIN_URL` at the Vercel `emergency-runtime`. Re-pointing it to the box is
 out of scope here: the box gateway deliberately serves only the 6 execution routes
@@ -80,9 +80,9 @@ Covered (the control plane's `EXECUTION_PLANE_ROUTES` /
 - `/automation/execute` — returns `503` and enqueues nothing. Rust automation and
   the legacy Cloudflare workflow are both non-authoritative until the Rust durable
   claim/execute/commit protocol ships.
-- **AA paymaster / gasless relay** (gas-sponsor, aa-relay-console) — there is **no
+- **SA paymaster / gasless relay** (gas-sponsor, sa-relay-console) — there is **no
   `/paymaster` route in the control plane**; that path is app-backend/chain-direct.
-  The AA _contracts_ are live on-chain, so contract-interaction AA apps already work.
+  The SA _contracts_ are live on-chain, so contract-interaction SA apps already work.
 
 ## Prerequisites
 

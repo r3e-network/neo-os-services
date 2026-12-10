@@ -26,7 +26,7 @@ The workspace now exposes validation at two levels:
   - `npm run test:testnet:local-gates`
   - `npm run test:testnet:live`
   - `npm run test:testnet:full`
-- `neo-abstract-account`
+- `neo-os-aa`
   - `bash scripts/run_local_validation_gates.sh`
   - `bash scripts/run_live_testnet_validation.sh`
   - `bash scripts/run_full_testnet_validation.sh`
@@ -48,7 +48,7 @@ npm run test:workspace:full
 These orchestrators call the repo-local layers across:
 
 - `neo-os-services`
-- `neo-abstract-account`
+- `neo-os-aa`
 - `neo-os-web`
 
 Recommended usage:
@@ -65,7 +65,7 @@ npm run examples:test:n3:neodid-registry-boundary
 npm run examples:test:n3:neodid-registry-v1
 npm run examples:test:n3:encrypted-ref-boundary
 npm run examples:test:n3:fulfillment-replay
-npm run examples:test:n3:aa-session-oracle-boundary
+npm run examples:test:n3:sa-session-oracle-boundary
 npm run examples:test:n3:attack-regression
 ```
 
@@ -75,7 +75,7 @@ These cover:
 - NeoDID registry and ticket boundary behavior
 - encrypted ref requester/callback binding
 - fulfillment replay rejection
-- AA session-key downstream Oracle boundaries
+- SA session-key downstream Oracle boundaries
 - integrated attack regression
 
 ## Environment Validation

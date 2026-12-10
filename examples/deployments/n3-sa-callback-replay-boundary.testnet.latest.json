@@ -4,7 +4,7 @@
   "rpc_url": "https://testnet1.neo.coz.io:443",
   "network_magic": 894710606,
   "oracle_hash": "0xcea704acc4bb3b9475286fb1a40ba286f6b7b3f8",
-  "aa_core_hash": "0x226af350f237b5d4a4173c6f7e710c5c5f067e10",
+  "sa_core_hash": "0x226af350f237b5d4a4173c6f7e710c5c5f067e10",
   "session_verifier_hash": "0x62ade8b000c33c40ed7a2b5d55ef3dfdc6410dd2",
   "callback_consumer_hash": "0xaae51427f7fe7f46b24c6d27fcaf89ac9e2187fb",
   "request_fee_status": {
@@ -18,7 +18,7 @@
     "register_miniapp_txid": "0x63a65a45901e0a3248f052d34e954adf95d03065c8f6614a7d62839fe687e736",
     "grant_oracle_fetch_txid": "0x11e27ef972bd59a3044a87ca372caed27595c8c6623af82c09f824f82f0123de",
     "set_oracle_txid": "0x3433afb3d7beb57f3074a11af379159c46912d6a0f1881f1bedf9ca0ffaaecda",
-    "set_aa_core_txid": "0x0df823d43fc6470e42f5d0fffc9f88cf7ff6295e4c04bf69727808da7dbf4ff6"
+    "set_sa_core_txid": "0x0df823d43fc6470e42f5d0fffc9f88cf7ff6295e4c04bf69727808da7dbf4ff6"
   },
   "accounts": {
     "account_a": "0x8db306bb555be9a76866085f060b59cfae361a7f",

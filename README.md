@@ -25,7 +25,7 @@ pinned copy of a module this repository owns, and, with a sibling `neo-os-did` c
 at the pinned commit. CI has no `neo-os-did` checkout (the repository is private), so the sibling rules run only
 where one is present locally. A change to a pinned file is made in
 `neo-os-did` and arrives by moving the pin; enclave builds remain offline and reproducible. Eligibility is an
-independent proof that the operation-policy layer composes with AA authorization; the registry never grants
+independent proof that the operation-policy layer composes with SA authorization; the registry never grants
 authorization, and an indexer never grants eligibility.
 
 `config/networks` in this repository is the sole source of network identity
@@ -37,7 +37,7 @@ identity fails closed before any write path starts.
 The durable service kernel (`gateway-service-kernel`) owns durable jobs, callbacks, and relay
 policy: a job is persisted before a cursor advances, retries reuse the same request and
 idempotency key, and the delivery store is the completion authority for every delivery
-job. Delivery success never implies chain confirmation, and the kernel never replaces AA
+job. Delivery success never implies chain confirmation, and the kernel never replaces SA
 authorization or chain finality.
 
 The binding is declared in `neo-os-web/docs/workspace/neoos-target-architecture.v1.json` and
@@ -217,7 +217,7 @@ npm run examples:test:n3:neodid-registry-boundary
 npm run examples:test:n3:neodid-registry-v1
 npm run examples:test:n3:encrypted-ref-boundary
 npm run examples:test:n3:fulfillment-replay
-npm run examples:test:n3:aa-session-oracle-boundary
+npm run examples:test:n3:sa-session-oracle-boundary
 npm run examples:test:n3:attack-regression
 ```
 

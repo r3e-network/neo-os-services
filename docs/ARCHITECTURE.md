@@ -274,7 +274,7 @@ The public workflow contract is checked in as a generated artifact:
 
 - `apps/web/public/morpheus-runtime-catalog.json` is the canonical public export from the workflow registry
 - `neo-os-web/node_modules/@r3e-network/neo-miniapp-shared/constants/generated-morpheus-runtime-catalog.ts` consumes the same catalog for host-app/runtime defaults
-- `neo-abstract-account/frontend/src/config/generatedMorpheusRuntimeCatalog.js` consumes the same catalog for AA runtime defaults and paymaster routing
+- `neo-os-aa/frontend/src/config/generatedMorpheusRuntimeCatalog.js` consumes the same catalog for SA runtime defaults and paymaster routing
 
 CI and workspace live validation must fail if the envelope version or workflow ids drift across those files.
 

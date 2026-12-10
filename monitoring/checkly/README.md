@@ -6,11 +6,11 @@ This folder defines the recommended synthetic checks for the Morpheus stack.
 
 ### Browser checks
 
-1. `aa-home`
-   - URL: AA frontend home
+1. `sa-home`
+   - URL: SA frontend home
    - Expect main hero heading
-2. `aa-identity`
-   - URL: AA frontend `/identity`
+2. `sa-identity`
+   - URL: SA frontend `/identity`
    - Expect identity workspace heading
 3. `oracle-home`
    - URL: Morpheus oracle web home
@@ -76,8 +76,8 @@ npm run check:checkly
 
 ## Browser Checks
 
-Browser checks are not seeded yet because the AA public site domain is not reliably resolvable from the current runtime environment.
-AA browser checks are now scaffolded via:
+Browser checks are not seeded yet because the SA public site domain is not reliably resolvable from the current runtime environment.
+SA browser checks are now scaffolded via:
 
 - [scripts/checkly-sync-browser-checks.mjs](../../scripts/checkly-sync-browser-checks.mjs)
 
@@ -88,8 +88,8 @@ Current target:
 
 Current seeded browser checks:
 
-- `aa-home-browser`
-- `aa-identity-browser`
+- `sa-home-browser`
+- `sa-identity-browser`
 
 Seed command:
 
@@ -103,7 +103,7 @@ npm run sync:checkly:browser
 - `CHECKLY_ACCOUNT_ID`
 - `CHECKLY_PROJECT_NAME`
 - deployment URLs for:
-  - AA frontend
+  - SA frontend
   - oracle web frontend
   - control plane
 

@@ -9,7 +9,7 @@ scope_args=()
 
 usage() {
   cat <<'EOF'
-Usage: scripts/run_workspace_full_validation.sh [--skip-local|--skip-live|--services-only|--aa-only|--platform-only]
+Usage: scripts/run_workspace_full_validation.sh [--skip-local|--skip-live|--services-only|--sa-only|--platform-only]
 
 Composition:
 - workspace local validation
@@ -27,7 +27,7 @@ while [[ $# -gt 0 ]]; do
       run_live=0
       shift
       ;;
-    --services-only|--oracle-only|--aa-only|--platform-only|--miniapps-only)
+    --services-only|--oracle-only|--sa-only|--platform-only|--miniapps-only)
       scope_args+=("$1")
       shift
       ;;

@@ -391,7 +391,7 @@ func decryptAES256CBC(cek, paramDER, ct []byte) ([]byte, error) {
 }
 
 // decryptAES256GCM decrypts AES-256-GCM content (forward-compat path). The
-// parameters carry the nonce (and optionally tag length / AAD); KMS does not
+// parameters carry the nonce (and optionally tag length / SAD); KMS does not
 // currently use GCM here, so only the nonce form is handled.
 func decryptAES256GCM(cek, paramDER, ct []byte) ([]byte, error) {
 	if len(cek) != 32 {

@@ -3,12 +3,12 @@
   "network": "testnet",
   "dry_run": false,
   "continue_on_failure": false,
-  "aa_suite_mode": "referenced_latest",
+  "sa_suite_mode": "referenced_latest",
   "preflight": null,
   "stages": [
     {
-      "id": "aa_v3_suite",
-      "title": "AA V3 testnet validation suite",
+      "id": "sa_v3_suite",
+      "title": "SA V3 testnet validation suite",
       "mode": "reference_latest",
       "status": "referenced_latest",
       "exit_code": null,
@@ -16,7 +16,7 @@
       "started_at": null,
       "completed_at": null,
       "duration_ms": 0,
-      "report_path": "../neo-abstract-account/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
+      "report_path": "../neo-os-aa/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
       "summary": {
         "stage_ids": [
           "smoke",
@@ -135,8 +135,8 @@
       "attempt": 1
     },
     {
-      "id": "aa_session_oracle_boundary",
-      "title": "AA session-key downstream Oracle boundary",
+      "id": "sa_session_oracle_boundary",
+      "title": "SA session-key downstream Oracle boundary",
       "mode": "executed",
       "status": "passed",
       "exit_code": 0,
@@ -145,7 +145,7 @@
       "completed_at": "2026-05-03T11:51:27.801Z",
       "duration_ms": 94368,
       "preflight": null,
-      "report_path": "examples/deployments/n3-aa-session-oracle-boundary.testnet.latest.json",
+      "report_path": "examples/deployments/n3-sa-session-oracle-boundary.testnet.latest.json",
       "summary": {
         "execute_txid": null,
         "request_id": null,
@@ -156,8 +156,8 @@
       "attempt": 1
     },
     {
-      "id": "aa_callback_replay_boundary",
-      "title": "AA-bound callback replay boundary",
+      "id": "sa_callback_replay_boundary",
+      "title": "SA-bound callback replay boundary",
       "mode": "reference_latest",
       "status": "referenced_latest",
       "exit_code": null,
@@ -165,7 +165,7 @@
       "started_at": null,
       "completed_at": null,
       "duration_ms": 0,
-      "report_path": "examples/deployments/n3-aa-callback-replay-boundary.testnet.latest.json",
+      "report_path": "examples/deployments/n3-sa-callback-replay-boundary.testnet.latest.json",
       "summary": {
         "replay_txid": "0x13ec09d67189d24ab475c7896e66f7c40dfd0ac99835999b95e72135bf2550e3",
         "replay_exception": "at instruction 8986 (ABORTMSG): ABORTMSG is executed. Reason: invalid verification signature",
@@ -174,8 +174,8 @@
       }
     },
     {
-      "id": "aa_recovery_cross_account_boundary",
-      "title": "AA recovery cross-account boundary",
+      "id": "sa_recovery_cross_account_boundary",
+      "title": "SA recovery cross-account boundary",
       "mode": "reference_latest",
       "status": "referenced_latest",
       "exit_code": null,
@@ -183,7 +183,7 @@
       "started_at": null,
       "completed_at": null,
       "duration_ms": 0,
-      "report_path": "examples/deployments/n3-aa-recovery-cross-account-boundary.testnet.latest.json",
+      "report_path": "examples/deployments/n3-sa-recovery-cross-account-boundary.testnet.latest.json",
       "summary": {
         "recovery_verifier_hash": "0xfc9b2e0f36a65b7dea1558015bdff128d7b77c44",
         "recovery_request_id": null,
@@ -192,8 +192,8 @@
       }
     },
     {
-      "id": "aa_paymaster_automation_oracle",
-      "title": "AA paymaster automation Oracle proof",
+      "id": "sa_paymaster_automation_oracle",
+      "title": "SA paymaster automation Oracle proof",
       "mode": "executed",
       "status": "passed",
       "exit_code": 0,
@@ -202,9 +202,9 @@
       "completed_at": "2026-05-03T11:54:31.187Z",
       "duration_ms": 183385,
       "preflight": null,
-      "report_path": "examples/deployments/n3-aa-paymaster-automation-oracle.testnet.latest.json",
+      "report_path": "examples/deployments/n3-sa-paymaster-automation-oracle.testnet.latest.json",
       "summary": {
-        "paymaster_policy_id": "testnet-aa",
+        "paymaster_policy_id": "testnet-sa",
         "paymaster_approved": true,
         "relay_txid": "0x811f9e005acf956717c7964ef646c68ea5545a2729a0cbbae882e178cb8524b8",
         "automation_id": "automation:neo_n3:88a8ba58-eb22-45e2-ade1-ff57fae1b36e",

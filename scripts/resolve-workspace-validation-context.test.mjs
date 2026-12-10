@@ -20,7 +20,7 @@ function createTempEnvFiles() {
     miniappsEnvFile,
     [
       'NEO_TESTNET_WIF=top-secret-testnet-wif',
-      'AA_TEST_WIF=aa-secret-wif',
+      'SA_TEST_WIF=sa-secret-wif',
       'ORACLE_TEST_WIF=oracle-secret-wif',
     ].join('\n') + '\n',
     'utf8'
@@ -51,7 +51,7 @@ test('workspace validation context omits secrets from stdout by default', () => 
   assert.equal(context.actors?.neo_testnet_wif, undefined);
   assert.equal(context.actors?.oracle_runtime_relayer_private_key, undefined);
   assert.equal(context.morpheus?.runtime_token, undefined);
-  assert.equal(context.aa.verifier_hash_testnet, '0x1111f5b6b046a964c75d208998c13945ce172e85');
+  assert.equal(context.sa.verifier_hash_testnet, '0x1111f5b6b046a964c75d208998c13945ce172e85');
 });
 
 test('workspace validation context can materialize secrets into a private env file', () => {
@@ -68,7 +68,7 @@ test('workspace validation context can materialize secrets into a private env fi
   assert.equal(context.secretsEnvFile, secretsEnvFile);
   const secretsFileText = fs.readFileSync(secretsEnvFile, 'utf8');
 
-  assert.match(secretsFileText, /^TEST_WIF=aa-secret-wif$/m);
+  assert.match(secretsFileText, /^TEST_WIF=sa-secret-wif$/m);
   assert.match(secretsFileText, /^NEO_TESTNET_WIF=top-secret-testnet-wif$/m);
   assert.match(secretsFileText, /^MORPHEUS_RUNTIME_TOKEN=runtime-token-secret$/m);
   assert.match(secretsFileText, /^ORACLE_RUNTIME_RELAYER_PRIVATE_KEY=relayer-secret-private-key$/m);
@@ -99,18 +99,18 @@ test('workspace validation defaults resolve rebranded sibling worktrees while re
     '.worktrees',
     'cross-repo-hardening'
   );
-  const aaCanonicalRoot = path.join(workspaceRoot, 'neo-os-aa');
-  const aaWorktreeRoot = path.join(aaCanonicalRoot, '.worktrees', 'cross-repo-hardening');
+  const saCanonicalRoot = path.join(workspaceRoot, 'neo-os-aa');
+  const saWorktreeRoot = path.join(saCanonicalRoot, '.worktrees', 'cross-repo-hardening');
   const oracleNetworkConfigDir = path.join(oracleWorktreeRoot, 'config', 'networks');
   const sourceNetworkConfig = path.join(repoRoot, 'config', 'networks', 'testnet.json');
 
   fs.mkdirSync(oracleNetworkConfigDir, { recursive: true });
   fs.mkdirSync(platformWorktreeRoot, { recursive: true });
-  fs.mkdirSync(aaWorktreeRoot, { recursive: true });
+  fs.mkdirSync(saWorktreeRoot, { recursive: true });
   fs.copyFileSync(sourceNetworkConfig, path.join(oracleNetworkConfigDir, 'testnet.json'));
   fs.writeFileSync(
     path.join(platformCanonicalRoot, '.env'),
-    ['NEO_TESTNET_WIF=canonical-platform-wif', 'AA_TEST_WIF=canonical-aa-wif'].join('\n') + '\n',
+    ['NEO_TESTNET_WIF=canonical-platform-wif', 'SA_TEST_WIF=canonical-sa-wif'].join('\n') + '\n',
     'utf8'
   );
   fs.writeFileSync(
@@ -129,7 +129,7 @@ test('workspace validation defaults resolve rebranded sibling worktrees while re
   assert.equal(publicContext.roots.oracle, oracleWorktreeRoot);
   assert.equal(publicContext.roots.platform, platformWorktreeRoot);
   assert.equal(publicContext.roots.miniapps, platformWorktreeRoot);
-  assert.equal(publicContext.roots.aa, aaWorktreeRoot);
+  assert.equal(publicContext.roots.sa, saWorktreeRoot);
   assert.equal(publicContext.files.platform_env, path.join(platformCanonicalRoot, '.env'));
   assert.equal(publicContext.files.miniapps_env, path.join(platformCanonicalRoot, '.env'));
   assert.equal(publicContext.files.morpheus_env, path.join(oracleCanonicalRoot, '.env'));
@@ -138,7 +138,7 @@ test('workspace validation defaults resolve rebranded sibling worktrees while re
     path.join(oracleCanonicalRoot, '.env.local')
   );
   assert.equal(secretEnv.NEO_TESTNET_WIF, 'canonical-platform-wif');
-  assert.equal(secretEnv.TEST_WIF, 'canonical-aa-wif');
-  assert.equal(secretEnv.AA_TEST_WIF, 'canonical-aa-wif');
+  assert.equal(secretEnv.TEST_WIF, 'canonical-sa-wif');
+  assert.equal(secretEnv.SA_TEST_WIF, 'canonical-sa-wif');
   assert.equal(secretEnv.MORPHEUS_RUNTIME_TOKEN, 'canonical-runtime-token');
 });

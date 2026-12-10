@@ -8,7 +8,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const worker = read('workers/nitro-worker/src/neodid/index.js');
 const core = read('workers/nitro-worker/src/platform/core.js');
 const crypto = read('workers/nitro-worker/src/oracle/crypto.js');
-const probe = read('examples/scripts/test-n3-aa-recovery-cross-account-boundary.mjs');
+const probe = read('examples/scripts/test-n3-sa-recovery-cross-account-boundary.mjs');
 const extract = (source, name) => {
   const match = source.match(
     new RegExp(`(?:export )?(?:async )?function ${name}\\([\\s\\S]*?^}$`, 'm')
@@ -38,7 +38,7 @@ test('recovery probe action ID matches worker raw-byte derivation, including byt
   // Asymmetric bytes ensure an accidental reversal cannot pass.
   const context = {
     network: 'neo_n3',
-    aaContract: '0x00112233445566778899aabbccddeeff00112233',
+    saContract: '0x00112233445566778899aabbccddeeff00112233',
     accountIdRaw: '0x102132435465768798a9bacbdcedfe0f10213243',
     newOwner: hash('55'),
     recoveryNonceText: '7',
@@ -46,7 +46,7 @@ test('recovery probe action ID matches worker raw-byte derivation, including byt
   const expected = derive(
     {},
     context.network,
-    context.aaContract,
+    context.saContract,
     context.accountIdRaw,
     context.newOwner,
     context.recoveryNonceText
@@ -61,7 +61,7 @@ test('recovery probe action ID matches worker raw-byte derivation, including byt
       derive(
         { action_id: expected },
         context.network,
-        context.aaContract,
+        context.saContract,
         hash('22'),
         context.newOwner,
         '7'
@@ -87,8 +87,8 @@ test('both probe call sites use the corresponding internal raw account, before u
 test('matrix recovery success payloads supply nonzero raw account and address', () => {
   const source = read('examples/scripts/test-n3-neodid-oracle-matrix.mjs');
   const values = {
-    aaContractHash: hash('11'),
-    aaVerifierHash: hash('33'),
+    saContractHash: hash('11'),
+    saVerifierHash: hash('33'),
     recoveryAccountIdA: 'acct-a',
     recoveryAccountIdB: 'acct-b',
     newOwnerA: hash('55'),
@@ -114,7 +114,7 @@ test('matrix recovery success payloads supply nonzero raw account and address', 
 });
 
 test('direct/reference recovery docs carry mandatory account address and raw account ID', () => {
-  const docs = read('docs/AA_SOCIAL_RECOVERY.md');
+  const docs = read('docs/SA_SOCIAL_RECOVERY.md');
   for (const block of docs.matchAll(/```json\n([\s\S]*?)\n```/g)) {
     assert.ok(
       (block[1].match(/"account_address"\s*:/g) || []).length <= 1,
@@ -224,7 +224,7 @@ function referenceLookup(network, fetchImpl) {
   )(() => network, trimString, fetchImpl);
 }
 
-test('AA ref lookup retains requester, callback and same-request replay boundaries', async () => {
+test('SA ref lookup retains requester, callback and same-request replay boundaries', async () => {
   const row = {
     id: 'public-fixture',
     ciphertext: 'inert-fixture',

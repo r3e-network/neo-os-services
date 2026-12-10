@@ -23,7 +23,7 @@ import {
 
 const GAS_HASH = '0xd2a4cff31913016155e38e474a2c06d08be276cf';
 const CONTRACT_BUILD_DIR = path.resolve(repoRoot, 'contracts/build');
-const AA_BUILD_DIR = path.resolve(repoRoot, '../neo-os-aa/contracts/bin/v3');
+const SA_BUILD_DIR = path.resolve(repoRoot, '../neo-os-aa/contracts/bin/v3');
 const SOURCE_CALLBACK_REPORT = path.resolve(
   repoRoot,
   'examples/deployments/n3-privacy-validation.testnet.latest.json'
@@ -171,7 +171,7 @@ async function deployContract(
 }
 
 async function compileReplayHarness() {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aa-bound-replay-harness-'));
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sa-bound-replay-harness-'));
   const outDir = path.join(tempDir, 'out');
   await fs.mkdir(outDir, { recursive: true });
 
@@ -183,13 +183,13 @@ using Neo.SmartContract.Framework.Attributes;
 using Neo.SmartContract.Framework.Native;
 using Neo.SmartContract.Framework.Services;
 
-[DisplayName("AABoundOracleReplayHarness")]
+[DisplayName("SABoundOracleReplayHarness")]
 [ContractPermission("*", "request")]
-public class AABoundOracleReplayHarness : SmartContract
+public class SABoundOracleReplayHarness : SmartContract
 {
     private static readonly byte[] PREFIX_ADMIN = new byte[] { 0x01 };
     private static readonly byte[] PREFIX_ORACLE = new byte[] { 0x02 };
-    private static readonly byte[] PREFIX_AA_CORE = new byte[] { 0x03 };
+    private static readonly byte[] PREFIX_SA_CORE = new byte[] { 0x03 };
     private static readonly byte[] PREFIX_PENDING = new byte[] { 0x10 };
     private static readonly byte[] PREFIX_UNLOCKED = new byte[] { 0x11 };
     private static readonly byte[] PREFIX_CALLBACK = new byte[] { 0x12 };
@@ -207,7 +207,7 @@ public class AABoundOracleReplayHarness : SmartContract
     public static UInt160 Oracle() => (UInt160)Storage.Get(Storage.CurrentContext, PREFIX_ORACLE);
 
     [Safe]
-    public static UInt160 AaCore() => (UInt160)Storage.Get(Storage.CurrentContext, PREFIX_AA_CORE);
+    public static UInt160 SaCore() => (UInt160)Storage.Get(Storage.CurrentContext, PREFIX_SA_CORE);
 
     public static void SetOracle(UInt160 oracle)
     {
@@ -216,11 +216,11 @@ public class AABoundOracleReplayHarness : SmartContract
         Storage.Put(Storage.CurrentContext, PREFIX_ORACLE, oracle);
     }
 
-    public static void SetAaCore(UInt160 aaCore)
+    public static void SetSaCore(UInt160 saCore)
     {
         ValidateAdmin();
-        ExecutionEngine.Assert(aaCore != null && aaCore.IsValid, "invalid aa core");
-        Storage.Put(Storage.CurrentContext, PREFIX_AA_CORE, aaCore);
+        ExecutionEngine.Assert(saCore != null && saCore.IsValid, "invalid sa core");
+        Storage.Put(Storage.CurrentContext, PREFIX_SA_CORE, saCore);
     }
 
     public static BigInteger BeginBoundRequest(UInt160 accountId, string tag)
@@ -281,8 +281,8 @@ public class AABoundOracleReplayHarness : SmartContract
 
     private static void RequireRegisteredAccount(UInt160 accountId)
     {
-        UInt160 verifier = (UInt160)Contract.Call(AaCore(), "getVerifier", CallFlags.ReadOnly, accountId);
-        ExecutionEngine.Assert(verifier != null && verifier.IsValid, "aa account not registered");
+        UInt160 verifier = (UInt160)Contract.Call(SaCore(), "getVerifier", CallFlags.ReadOnly, accountId);
+        ExecutionEngine.Assert(verifier != null && verifier.IsValid, "sa account not registered");
     }
 
     private static void ValidateAdmin()
@@ -316,21 +316,21 @@ public class AABoundOracleReplayHarness : SmartContract
     <PackageReference Include="Neo.SmartContract.Framework" Version="3.9.1" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="AABoundOracleReplayHarness.cs" />
+    <Compile Include="SABoundOracleReplayHarness.cs" />
   </ItemGroup>
 </Project>
 `;
 
-  await fs.writeFile(path.join(tempDir, 'AABoundOracleReplayHarness.cs'), source);
-  await fs.writeFile(path.join(tempDir, 'AABoundOracleReplayHarness.csproj'), csproj);
+  await fs.writeFile(path.join(tempDir, 'SABoundOracleReplayHarness.cs'), source);
+  await fs.writeFile(path.join(tempDir, 'SABoundOracleReplayHarness.csproj'), csproj);
   await execFileAsync(
     path.join(process.env.HOME || '~', '.dotnet/tools/nccs'),
     [
-      path.join(tempDir, 'AABoundOracleReplayHarness.csproj'),
+      path.join(tempDir, 'SABoundOracleReplayHarness.csproj'),
       '-o',
       outDir,
       '--base-name',
-      'AABoundOracleReplayHarness',
+      'SABoundOracleReplayHarness',
       '--assembly',
     ],
     {
@@ -470,7 +470,7 @@ async function main() {
 
   const account = new wallet.Account(signerWif);
   const rpcClient = new neoRpc.RPCClient(rpcUrl);
-  const suffix = `aa-callback-replay-${Date.now()}`;
+  const suffix = `sa-callback-replay-${Date.now()}`;
 
   const oracle = await deployContract(
     rpcClient,
@@ -481,13 +481,13 @@ async function main() {
     CONTRACT_BUILD_DIR,
     suffix
   );
-  const aaCore = await deployContract(
+  const saCore = await deployContract(
     rpcClient,
     account,
     rpcUrl,
     networkMagic,
     'UnifiedSmartWalletV3',
-    AA_BUILD_DIR,
+    SA_BUILD_DIR,
     suffix
   );
   const sessionVerifier = await deployContract(
@@ -496,7 +496,7 @@ async function main() {
     rpcUrl,
     networkMagic,
     'SessionKeyVerifier',
-    AA_BUILD_DIR,
+    SA_BUILD_DIR,
     suffix
   );
   const harnessBuild = await compileReplayHarness();
@@ -505,7 +505,7 @@ async function main() {
     account,
     rpcUrl,
     networkMagic,
-    'AABoundOracleReplayHarness',
+    'SABoundOracleReplayHarness',
     harnessBuild.outDir,
     suffix
   );
@@ -520,7 +520,7 @@ async function main() {
     networkMagic,
     account,
   });
-  const coreContract = new experimental.SmartContract(aaCore.hash, {
+  const coreContract = new experimental.SmartContract(saCore.hash, {
     rpcAddress: rpcUrl,
     networkMagic,
     account,
@@ -542,7 +542,7 @@ async function main() {
     await waitForApplicationLog(rpcClient, setVerifierTxid),
     'setOracleVerificationPublicKey'
   );
-  const appId = `aa_callback_${suffix}`;
+  const appId = `sa_callback_${suffix}`;
   const registerMiniAppTxid = await oracleContract.invoke(
     'registerMiniApp',
     [
@@ -550,7 +550,7 @@ async function main() {
       sc.ContractParam.hash160(`0x${account.scriptHash}`),
       sc.ContractParam.hash160(`0x${account.scriptHash}`),
       sc.ContractParam.hash160(harness.hash),
-      sc.ContractParam.string('morpheus://validation/aa-callback-replay'),
+      sc.ContractParam.string('morpheus://validation/sa-callback-replay'),
       sc.ContractParam.string(''),
     ],
     signers
@@ -568,12 +568,12 @@ async function main() {
     signers
   );
   assertHalt(await waitForApplicationLog(rpcClient, setOracleTxid), 'setOracle');
-  const setAaCoreTxid = await harnessContract.invoke(
-    'setAaCore',
-    [sc.ContractParam.hash160(aaCore.hash)],
+  const setSaCoreTxid = await harnessContract.invoke(
+    'setSaCore',
+    [sc.ContractParam.hash160(saCore.hash)],
     signers
   );
-  assertHalt(await waitForApplicationLog(rpcClient, setAaCoreTxid), 'setAaCore');
+  assertHalt(await waitForApplicationLog(rpcClient, setSaCoreTxid), 'setSaCore');
 
   const backupOwner = `0x${account.scriptHash}`;
   const accountA = {
@@ -584,7 +584,7 @@ async function main() {
   };
   for (const accountConfig of [accountA, accountB]) {
     accountConfig.accountId = normalizeHash160(
-      await invokeRead(rpcClient, aaCore.hash, 'computeRegistrationAccountId', [
+      await invokeRead(rpcClient, saCore.hash, 'computeRegistrationAccountId', [
         { type: 'Hash160', value: sessionVerifier.hash },
         { type: 'ByteArray', value: '' },
         { type: 'Hash160', value: accountConfig.hookId },
@@ -637,13 +637,13 @@ async function main() {
 
   const requestATxid = await harnessContract.invoke(
     'beginBoundRequest',
-    [sc.ContractParam.hash160(accountIdA), sc.ContractParam.string('aa-bound-a')],
+    [sc.ContractParam.hash160(accountIdA), sc.ContractParam.string('sa-bound-a')],
     signers
   );
   const requestAId = await waitForRequestId(rpcClient, requestATxid);
   const requestBTxid = await harnessContract.invoke(
     'beginBoundRequest',
-    [sc.ContractParam.hash160(accountIdB), sc.ContractParam.string('aa-bound-b')],
+    [sc.ContractParam.hash160(accountIdB), sc.ContractParam.string('sa-bound-b')],
     signers
   );
   const requestBId = await waitForRequestId(rpcClient, requestBTxid);
@@ -670,10 +670,10 @@ async function main() {
     replayAttempt.execution.vmstate || replayAttempt.execution.state || ''
   );
   const replayException = String(replayAttempt.execution.exception || '');
-  assertCondition(replayVmState.includes('FAULT'), 'AA-bound replay attempt should fault');
+  assertCondition(replayVmState.includes('FAULT'), 'SA-bound replay attempt should fault');
   assertCondition(
     /invalid verification signature/i.test(replayException),
-    'AA-bound replay should fail with invalid verification signature'
+    'SA-bound replay should fail with invalid verification signature'
   );
 
   const correctSignature = wallet.sign(
@@ -717,7 +717,7 @@ async function main() {
   );
 
   const callbackA = await waitForCallback(rpcClient, harness.hash, requestAId, 180000);
-  assertCondition(callbackA?.success === true, 'AA-bound request A should fulfill successfully');
+  assertCondition(callbackA?.success === true, 'SA-bound request A should fulfill successfully');
   const unlockedA = Boolean(
     await invokeRead(rpcClient, harness.hash, 'isUnlocked', [
       { type: 'Hash160', value: accountIdA },
@@ -750,7 +750,7 @@ async function main() {
     rpc_url: rpcUrl,
     network_magic: networkMagic,
     oracle_hash: oracle.hash,
-    aa_core_hash: aaCore.hash,
+    sa_core_hash: saCore.hash,
     session_verifier_hash: sessionVerifier.hash,
     callback_consumer_hash: harness.hash,
     request_fee_status: feeStatus,
@@ -760,7 +760,7 @@ async function main() {
       register_miniapp_txid: registerMiniAppTxid,
       grant_oracle_fetch_txid: grantOracleFetchTxid,
       set_oracle_txid: setOracleTxid,
-      set_aa_core_txid: setAaCoreTxid,
+      set_sa_core_txid: setSaCoreTxid,
     },
     accounts: {
       account_a: accountIdA,
@@ -790,19 +790,19 @@ async function main() {
   };
 
   const markdownReport = [
-    '# N3 AA-Bound Callback Replay Boundary Validation',
+    '# N3 SA-Bound Callback Replay Boundary Validation',
     '',
     `Date: ${generatedAt}`,
     '',
     '## Scope',
     '',
-    'This probe deploys a temporary Oracle, a temporary AA core, and an AA-bound callback harness that records pending request -> accountId bindings. It then attempts to replay a valid Oracle-originated fulfillment signature into a different pending request bound to another AA account context.',
+    'This probe deploys a temporary Oracle, a temporary SA core, and an SA-bound callback harness that records pending request -> accountId bindings. It then attempts to replay a valid Oracle-originated fulfillment signature into a different pending request bound to another SA account context.',
     '',
     '## Result',
     '',
     `- Temporary Oracle: \`${oracle.hash}\``,
-    `- Temporary AA core: \`${aaCore.hash}\``,
-    `- AA-bound harness: \`${harness.hash}\``,
+    `- Temporary SA core: \`${saCore.hash}\``,
+    `- SA-bound harness: \`${harness.hash}\``,
     `- Request A id: \`${requestAId}\``,
     `- Request B id: \`${requestBId}\``,
     `- Replay tx: \`${replayAttempt.txid}\``,
@@ -814,12 +814,12 @@ async function main() {
     '',
     '## Conclusion',
     '',
-    'A valid fulfillment signature cannot be replayed into a different pending request even when both requests terminate at the same AA-bound consumer. The replay attempt faults at the Oracle verification layer, account A unlocks only through its own valid request, and account B remains locked and still bound to its pending request.',
+    'A valid fulfillment signature cannot be replayed into a different pending request even when both requests terminate at the same SA-bound consumer. The replay attempt faults at the Oracle verification layer, account A unlocks only through its own valid request, and account B remains locked and still bound to its pending request.',
     '',
   ].join('\n');
 
   const artifacts = await writeValidationArtifacts({
-    baseName: 'n3-aa-callback-replay-boundary',
+    baseName: 'n3-sa-callback-replay-boundary',
     network: 'testnet',
     generatedAt,
     jsonReport,
@@ -845,9 +845,9 @@ main().catch((error) => {
   const message = error?.stack || error?.message || String(error);
   if (/method not found: addAllowedCallback|addAllowedCallback/i.test(message)) {
     writeSkippedValidationArtifacts({
-      baseName: 'n3-aa-callback-replay-boundary',
+      baseName: 'n3-sa-callback-replay-boundary',
       network: 'testnet',
-      title: 'N3 AA-Bound Callback Replay Boundary Validation',
+      title: 'N3 SA-Bound Callback Replay Boundary Validation',
       reason: 'requires-deprecated-callback-allowlist-api',
       details: { error: message },
     })

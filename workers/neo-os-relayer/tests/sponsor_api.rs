@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 // Fixtures
 // ---------------------------------------------------------------------------
 
-const AA_CONTRACT: [u8; 20] = [
+const SA_CONTRACT: [u8; 20] = [
     0x03, 0x01, 0x3f, 0x49, 0xc4, 0x2a, 0x14, 0x54, 0x6c, 0x8b, 0xbe, 0x58, 0xf9, 0xd4, 0x34, 0xc3,
     0x51, 0x7f, 0xcc, 0xab,
 ];
@@ -64,7 +64,7 @@ fn hash_param(hash: &[u8; 20]) -> ContractParam {
 
 fn register_account_script() -> Vec<u8> {
     create_invoke_script(
-        &AA_CONTRACT,
+        &SA_CONTRACT,
         "registerAccount",
         &[
             hash_param(&ACCOUNT),
@@ -110,7 +110,7 @@ fn request(idempotency_key: &str, envelope_hex: &str) -> SponsorIntentRequest {
 fn settings(enabled: bool) -> SponsorSettings {
     SponsorSettings {
         network: "testnet".to_string(),
-        sponsorable_contract: AA_CONTRACT,
+        sponsorable_contract: SA_CONTRACT,
         fee_ceiling_units: CEILING,
         enabled,
     }

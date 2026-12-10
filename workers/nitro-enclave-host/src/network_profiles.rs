@@ -213,7 +213,7 @@ const NETWORK_ALIASES: [&str; 4] = [
 
 /// All deployment aliases are assertions, including lower-priority aliases.
 /// Recovery and the two oracle message routes also historically use `network`
-/// for a chain family; AA action-v3/v4 callbacks instead carry opaque on-chain
+/// for a chain family; SA action-v3/v4 callbacks instead carry opaque on-chain
 /// text. Neither form selects a deployment or exempts another assertion.
 pub(crate) fn assert_payload_network(
     network: &str,
@@ -221,7 +221,7 @@ pub(crate) fn assert_payload_network(
     payload: &serde_json::Value,
 ) -> Result<(), RuntimeError> {
     // Recognize the callback domain locally without advancing the DID pin or
-    // enabling issuance. This text is signed AA data, not a deployment selector.
+    // enabling issuance. This text is signed SA data, not a deployment selector.
     let is_aa_action_v4 = neo_os_compute::js::js_trim_string(neo_os_compute::js::js_first_truthy(
         payload,
         &["callback_encoding", "result_encoding"],

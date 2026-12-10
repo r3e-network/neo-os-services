@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-03-17T15:28:47.676Z",
   "network": "testnet",
-  "aa_suite": {
-    "report_path": "../neo-abstract-account/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
+  "sa_suite": {
+    "report_path": "../neo-os-aa/sdk/docs/reports/v3-testnet-validation-suite.latest.json",
     "stages": [
       {
         "id": "smoke",
@@ -36,7 +36,7 @@
       }
     },
     "plugin_matrix": {
-      "reportPath": "../neo-abstract-account/sdk/docs/reports/v3-testnet-plugin-matrix.latest.json",
+      "reportPath": "../neo-os-aa/sdk/docs/reports/v3-testnet-plugin-matrix.latest.json",
       "core": "0x1e3767bde710932db1e66ffbebf452e24e664584",
       "mockTarget": "0xdb161689a758489bb848079e428fc6ffaa73a633",
       "scenarios": [
@@ -56,8 +56,8 @@
       ]
     },
     "paymaster_policy": {
-      "reportPath": "../neo-abstract-account/sdk/docs/reports/v3-testnet-paymaster-policy.latest.json",
-      "policyId": "testnet-aa",
+      "reportPath": "../neo-os-aa/sdk/docs/reports/v3-testnet-paymaster-policy.latest.json",
+      "policyId": "testnet-sa",
       "accountId": "0x0c3146e78efc42bfb7d4cc2e06e3efd063c01c56",
       "approvalDigest": "4e6f87401838f21de14798e50a6eee0182c5a0877fd8461a306cb686254c1d49",
       "attestationHash": "edfb69425055f7201d3c471c1c2b908ddaeec9f41c13f9ec5b4a9ebe4fe72a5f",
@@ -74,7 +74,7 @@
     "paymaster_relay": {
       "txid": "0xa04a52e2cc2c1ded62902e3766768b14c610c5cd4e56b333c89e1fc6a31b85c4",
       "accountId": "0x0c3146e78efc42bfb7d4cc2e06e3efd063c01c56",
-      "policyId": "testnet-aa",
+      "policyId": "testnet-sa",
       "approvalDigest": "1f2f0ffe978ababa1488a3b329fb7331aa14b8c87a12c4277977a8c160e29276",
       "attestationHash": "f7ab98517618ab5cb9acf2e3455dc4236cb6186e077159051cb10b32199bc090",
       "appId": "ddff154546fe22d15b65667156dd4b7c611e6093",
@@ -194,30 +194,30 @@
       "fulfill_txid": "0x571bda18695762a745b16a635caf794cfcf36aa2235f5bc615ffe10e18c55362",
       "fulfill_vmstate": "HALT"
     },
-    "aa_session_oracle_boundary": {
-      "report_path": "examples/deployments/n3-aa-session-oracle-boundary.testnet.latest.json",
+    "sa_session_oracle_boundary": {
+      "report_path": "examples/deployments/n3-sa-session-oracle-boundary.testnet.latest.json",
       "execute_txid": "0x5805fbe908d57f1d6933dbc0d0d939fd079a7d46ee663f9d56a204e4c8900199",
       "request_id": "3948",
       "wrong_target_exception": "at instruction 525 (ABORTMSG): ABORTMSG is executed. Reason: Target contract not permitted",
       "wrong_method_exception": "at instruction 566 (ABORTMSG): ABORTMSG is executed. Reason: Method not permitted"
     },
-    "aa_callback_replay_boundary": {
-      "report_path": "examples/deployments/n3-aa-callback-replay-boundary.testnet.latest.json",
+    "sa_callback_replay_boundary": {
+      "report_path": "examples/deployments/n3-sa-callback-replay-boundary.testnet.latest.json",
       "replay_txid": "0xe0011eacc573754f163100e9b399602eadff7b7c5dd941d5dbfe319891ef6b8b",
       "replay_exception": "at instruction 3841 (ABORTMSG): ABORTMSG is executed. Reason: invalid verification signature",
       "unlocked_a": true,
       "unlocked_b": false
     },
-    "aa_recovery_cross_account_boundary": {
-      "report_path": "examples/deployments/n3-aa-recovery-cross-account-boundary.testnet.latest.json",
+    "sa_recovery_cross_account_boundary": {
+      "report_path": "examples/deployments/n3-sa-recovery-cross-account-boundary.testnet.latest.json",
       "recovery_verifier_hash": "0x9e08c858774b7eb2844810247b61812d44604424",
       "recovery_request_id": null,
       "wrong_account_state": null,
       "wrong_account_exception": null
     },
-    "aa_paymaster_automation_oracle": {
-      "report_path": "examples/deployments/n3-aa-paymaster-automation-oracle.testnet.latest.json",
-      "paymaster_policy_id": "testnet-aa",
+    "sa_paymaster_automation_oracle": {
+      "report_path": "examples/deployments/n3-sa-paymaster-automation-oracle.testnet.latest.json",
+      "paymaster_policy_id": "testnet-sa",
       "relay_txid": "0xaccf0567ffeeb56c1beabba4779caca4d8cdde982351aab95f084154eefdf53b",
       "automation_id": "automation:neo_n3:08aa0748-1f0d-4f1c-b34a-e2e6f0e1db10",
       "queued_request_id": "3950",
@@ -231,10 +231,10 @@
     }
   },
   "executed_coverage": [
-    "AA V3 smoke execution",
-    "AA verifier and hook adversarial matrix",
-    "AA paymaster deny-path policy matrix",
-    "AA paymaster-sponsored relay execution",
+    "SA V3 smoke execution",
+    "SA verifier and hook adversarial matrix",
+    "SA paymaster deny-path policy matrix",
+    "SA paymaster-sponsored relay execution",
     "NeoDID Oracle callback binding and ticket issuance",
     "Privacy oracle encrypted parameter and custom function matrix",
     "Builtin compute catalog",
@@ -247,10 +247,10 @@
     "NeoDID compact action ticket registry consumption and replay rejection",
     "encrypted_params_ref requester and callback binding enforcement",
     "fulfillment signature request-id replay rejection",
-    "AA session-key downstream Morpheus Oracle boundary enforcement",
-    "AA-bound callback replay rejection with account-scoped pending context",
-    "AA recovery ticket cross-account replay rejection",
-    "AA paymaster-sponsored automation registration with downstream Oracle execution proof"
+    "SA session-key downstream Morpheus Oracle boundary enforcement",
+    "SA-bound callback replay rejection with account-scoped pending context",
+    "SA recovery ticket cross-account replay rejection",
+    "SA paymaster-sponsored automation registration with downstream Oracle execution proof"
   ],
   "remaining_integrated_gaps": []
 }

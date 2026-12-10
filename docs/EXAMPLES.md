@@ -1005,7 +1005,7 @@ Fee model:
 - the MiniApp's fee payer pays when it sponsors the job owner; otherwise the job owner pays, but only under its own approval for that job
 - the job owner approves with `approveAutomationSpend(registrationRequestId, cap, expiresAt)`: `registrationRequestId` is the request id of the job's `automation_register` request, `cap` the total fee (in GAS fractions) the job may draw, and `expiresAt` a `Runtime.Time` in milliseconds; `submitAutomationRegistration(appId, payload, cap, expiresAt)` registers and approves in one transaction
 - `cap = 0` revokes the approval; cancelling the job does not revoke it
-- the approval must be signed by the job owner; when the owner is a contract (for example an AA account), that contract calls `approveAutomationSpend` itself
+- the approval must be signed by the job owner; when the owner is a contract (for example an SA account), that contract calls `approveAutomationSpend` itself
 - without an approval, after its expiry, or once its cap is spent, the execution is not queued and the scheduler parks the job with `automation spend not approved`, `automation spend approval expired` or `automation spend cap exceeded`; approve (or top up) and reactivate the job
 
 - 每次自动化执行都会排队成一个普通 Oracle 请求
@@ -1013,7 +1013,7 @@ Fee model:
 - MiniApp 的 fee payer 赞助任务所有者时由 fee payer 支付；否则由任务所有者支付，但只能在其对该任务的授权范围内扣费
 - 任务所有者通过 `approveAutomationSpend(registrationRequestId, cap, expiresAt)` 授权：`registrationRequestId` 是该任务 `automation_register` 请求的 request id，`cap` 是该任务可累计扣除的手续费上限（以 GAS 最小单位计），`expiresAt` 是以毫秒计的 `Runtime.Time`；也可以用 `submitAutomationRegistration(appId, payload, cap, expiresAt)` 在同一笔交易中注册并授权
 - `cap = 0` 表示撤销授权；取消任务不会撤销授权
-- 授权必须由任务所有者签名；所有者是合约（例如 AA 账户）时，由该合约自己调用 `approveAutomationSpend`
+- 授权必须由任务所有者签名；所有者是合约（例如 SA 账户）时，由该合约自己调用 `approveAutomationSpend`
 - 没有授权、授权已过期或上限已用完时，执行不会排队，调度器会以 `automation spend not approved`、`automation spend approval expired` 或 `automation spend cap exceeded` 暂停该任务；授权（或充值）后重新激活任务即可
 
 Validated on Neo N3 mainnet:

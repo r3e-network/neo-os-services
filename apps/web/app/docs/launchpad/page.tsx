@@ -27,11 +27,11 @@ export default function DocsLaunchpadPage() {
               fontFamily: 'var(--font-mono)',
             }}
           >
-            AA + Paymaster Validated
+            SA + Paymaster Validated
           </span>
         </div>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '0.85rem' }}>
-          The Morpheus-sponsored AA relay path is already validated on Neo N3 testnet. If your goal
+          The Morpheus-sponsored SA relay path is already validated on Neo N3 testnet. If your goal
           is sponsored execution, you can follow the same Oracle-to-relay flow with confidence
           instead of treating the paymaster path as experimental.
         </p>

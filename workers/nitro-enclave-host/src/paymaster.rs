@@ -1,4 +1,4 @@
-//! The `/paymaster/authorize` fold. Policy evaluation and optional Neo N3 AA
+//! The `/paymaster/authorize` fold. Policy evaluation and optional Neo N3 SA
 //! hook reads execute through the Rust compute core; the verdict is then
 //! custody-signed with the same D5 envelope as every other sensitive lane.
 //! This host has no shared approval store, so the compatibility sponsorship

@@ -1,28 +1,28 @@
-# AA Social Recovery / AA 社交恢复集成方案
+# SA Social Recovery / SA 社交恢复集成方案
 
-This document defines the recommended integration between `neo-abstract-account` and Morpheus `NeoDID + MiniApp OS`.
+This document defines the recommended integration between `neo-os-aa` and Morpheus `NeoDID + MiniApp OS`.
 
-本文定义 `neo-abstract-account` 与 Morpheus `NeoDID + MiniApp OS` 的标准集成方案。
+本文定义 `neo-os-aa` 与 Morpheus `NeoDID + MiniApp OS` 的标准集成方案。
 
 ## Goal / 目标
 
-Recover control of an Abstract Account with privacy-preserving social factors such as Twitter, GitHub, Google, Email, Binance, or OKX, without exposing raw Web2 identity data on-chain.
+Recover control of a Smart Account with privacy-preserving social factors such as Twitter, GitHub, Google, Email, Binance, or OKX, without exposing raw Web2 identity data on-chain.
 
-在不把 Web2 明文身份暴露到链上的前提下，允许用户通过 Twitter、GitHub、Google、Email、Binance、OKX 等社交或平台身份恢复 Abstract Account 控制权。
+在不把 Web2 明文身份暴露到链上的前提下，允许用户通过 Twitter、GitHub、Google、Email、Binance、OKX 等社交或平台身份恢复 Smart Account 控制权。
 
 ## Recommended Model / 推荐模型
 
-Use a dedicated AA custom verifier, for example `MorpheusSocialRecoveryVerifier`, instead of modifying the AA core contract.
+Use a dedicated SA custom verifier, for example `MorpheusSocialRecoveryVerifier`, instead of modifying the SA core contract.
 
-推荐新增一个独立的 AA 自定义验证器，例如 `MorpheusSocialRecoveryVerifier`，而不是直接改 AA 核心合约。
+推荐新增一个独立的 SA 自定义验证器，例如 `MorpheusSocialRecoveryVerifier`，而不是直接改 SA 核心合约。
 
 Why:
 
-- `neo-abstract-account` already supports per-account custom verifiers through `setVerifierContract`.
+- `neo-os-aa` already supports per-account custom verifiers through `setVerifierContract`.
 - Recovery logic remains isolated from the main wallet execution engine.
 - NeoDID master nullifiers and action nullifiers map naturally to recovery factors and one-time recovery approvals.
-- The shared MiniApp OS kernel can own IO, fee sponsorship, inbox delivery, and callback compatibility while NeoDID and AA keep their domain logic isolated.
-- AA integrations may publicly namespace a recovery identity as `did:morpheus:neo_n3:aa:<account-id>` while still requiring a private NeoDID recovery ticket for actual authorization.
+- The shared MiniApp OS kernel can own IO, fee sponsorship, inbox delivery, and callback compatibility while NeoDID and SA keep their domain logic isolated.
+- SA integrations may publicly namespace a recovery identity as `did:morpheus:neo_n3:sa:<account-id>` while still requiring a private NeoDID recovery ticket for actual authorization.
 
 ## Component Roles / 组件职责
 
@@ -41,7 +41,7 @@ Why:
 - Derives:
   - `master_nullifier`
   - `action_nullifier`
-- Signs a recovery ticket bound to a specific AA recovery round
+- Signs a recovery ticket bound to a specific SA recovery round
 
 ### 3. MorpheusSocialRecoveryVerifier
 
@@ -51,7 +51,7 @@ Why:
 - Applies threshold and timelock
 - Switches recovery ownership to `newOwner`
 
-### 4. Abstract Account
+### 4. Smart Account
 
 - Keeps using its existing `custom verifier` interface:
   - `verifyExecution(accountId)`
@@ -68,17 +68,17 @@ These request types can now be routed through the Morpheus kernel request pipeli
 - `neodid_action_ticket`
 - `neodid_recovery_ticket`
 
-This means AA recovery no longer needs a side-channel worker call. The preferred production path is:
+This means SA recovery no longer needs a side-channel worker call. The preferred production path is:
 
-这意味着 AA 恢复不需要旁路调用 worker。生产环境推荐路径是：
+这意味着 SA 恢复不需要旁路调用 worker。生产环境推荐路径是：
 
 1. User contract or recovery coordinator submits a kernel request for `neodid_recovery_ticket`.
 2. The legacy-compatible path may still call `MorpheusOracle.request("neodid_recovery_ticket", payload, callbackContract, callbackMethod)` during migration.
 3. Morpheus relayer routes the request to `/neodid/recovery-ticket`.
 4. TEE signs the recovery ticket.
-5. The kernel inbox stores the result, and optional callback adapters may store or forward the ticket to the AA recovery verifier flow.
+5. The kernel inbox stores the result, and optional callback adapters may store or forward the ticket to the SA recovery verifier flow.
 
-## AA Action Ticket Schema / AA 操作票据结构
+## SA Action Ticket Schema / SA 操作票据结构
 
 Only an effective `callback_encoding` of `neo_n3_action_v3` selects the
 `MorpheusSocialRecoveryVerifier` action-v2 protocol. An omitted/legacy encoding
@@ -95,16 +95,16 @@ SHA256(
 )
 ```
 
-An AA v3 request carries the on-chain AA context directly:
+An SA v3 request carries the on-chain SA context directly:
 
 ```json
 {
   "provider": "web3auth",
   "network": "neo3-testnet",
-  "aa_contract": "<aa-core-hash160>",
+  "aa_contract": "<sa-core-hash160>",
   "verifier_contract": "<recovery-verifier-hash160>",
   "account_id_raw": "<raw-20-byte-account-id>",
-  "account_id": "<aa-account-id-text>",
+  "account_id": "<sa-account-id-text>",
   "disposable_account": "<executor-hash160>",
   "action_id": "aa_proxy:<derived-action-id>",
   "expires_at": "1735689600",
@@ -116,7 +116,7 @@ An AA v3 request carries the on-chain AA context directly:
 
 `session_nonce` defaults to decimal zero when omitted. An omitted `action_id` is
 derived; when either field is supplied, the action ID must equal the value
-derived from that nonce and the other AA fields. Foreign/free-form action IDs are
+derived from that nonce and the other SA fields. Foreign/free-form action IDs are
 rejected. `session_nonce` and `expires_at` use canonical unsigned decimal text.
 
 ```text
@@ -127,8 +127,8 @@ action_id = "aa_proxy:" + SHA256(
 )
 ```
 
-The action-v2 digest binds the raw account, AA core, verifier, textual account ID,
-executor, action, expiry and nullifier. `network` is the exact text stored by AA
+The action-v2 digest binds the raw account, SA core, verifier, textual account ID,
+executor, action, expiry and nullifier. `network` is the exact text stored by SA
 (for example `neo3-testnet`), not a Morpheus `mainnet`/`testnet` label or a network
 magic.
 
@@ -150,7 +150,7 @@ SHA256(
 The compact callback remains `neo_n3_action_v3`; its byte layout and the ticket
 response fields are unchanged.
 
-只有 `callback_encoding = neo_n3_action_v3` 使用上述 AA action v2。缺省/legacy
+只有 `callback_encoding = neo_n3_action_v3` 使用上述 SA action v2。缺省/legacy
 和 `neo_n3_action_v1` 仍走原 NeoDIDRegistry v1，不改变请求结构、签名或 network
 magic。缺省 action ID 可派生，显式 action ID 必须与派生值完全一致。
 
@@ -164,9 +164,9 @@ magic。缺省 action ID 可派生，显式 action ID 必须与派生值完全�
   "network": "neo_n3",
   "aa_contract": "0x711c1899a3b7fa0e055ae0d17c9acfcd1bef6423",
   "account_id_raw": "<raw-20-byte-account-id>",
-  "verifier_contract": "<aa-recovery-verifier-contract-hash>",
+  "verifier_contract": "<sa-recovery-verifier-contract-hash>",
   "account_address": "0x6d0656f6dd91469db1c90cc1e574380613f43738",
-  "account_id": "<aa-account-id>",
+  "account_id": "<sa-account-id>",
   "new_owner": "0x89b05cac00804648c666b47ecb1c57bc185821b7",
   "recovery_nonce": "7",
   "expires_at": "1735689600",
@@ -196,11 +196,11 @@ magic。缺省 action ID 可派生，显式 action ID 必须与派生值完全�
 ```
 
 The signing domain remains `neodid-recovery-v2`: the digest includes
-`account_id_raw` and the AA core, so identical textual identities, addresses,
+`account_id_raw` and the SA core, so identical textual identities, addresses,
 factors, and action IDs cannot make one ticket valid for a different raw account.
 After strictly parsing `account_id_raw` as hash160, the worker derives the action
 ID below. An explicitly supplied recovery action ID must equal that derived value;
-a foreign ID is rejected just as it is by AA direct submission.
+a foreign ID is rejected just as it is by SA direct submission.
 
 ```text
 action_id = "aa_recovery:" + SHA256(
@@ -218,12 +218,12 @@ rather than accept old signatures.
 
 ## What The Verifier Must Check / 验证器必须检查的内容
 
-The AA recovery verifier should verify:
+The SA recovery verifier should verify:
 
 - `signature` is valid for `digest`
 - signer public key matches the configured NeoDID/Morpheus verifier key
 - `expires_at` has not passed
-- `aa_contract` matches the configured AA master contract
+- `aa_contract` matches the configured SA master contract
 - `account_id_raw` matches the raw 20-byte account ID, not merely a proxy address or shared textual identity
 - `account_id` matches the account being recovered
 - `new_owner` matches the pending recovery target
@@ -231,12 +231,12 @@ The AA recovery verifier should verify:
 - `master_nullifier` belongs to an allowed recovery factor
 - `action_nullifier` has not already been used
 
-AA 恢复验证器应验证：
+SA 恢复验证器应验证：
 
 - `signature` 对 `digest` 有效
 - 签名公钥等于预配置的 NeoDID/Morpheus verifier key
 - `expires_at` 未过期
-- `aa_contract` 与当前 AA 主合约一致
+- `aa_contract` 与当前 SA 主合约一致
 - `account_id_raw` 与原始 20 字节账户 ID 一致，而不是仅凭 proxy 地址或共享文本身份
 - `account_id` 与被恢复账户一致
 - `new_owner` 与本次待恢复的新地址一致
@@ -268,10 +268,10 @@ Example on-chain request payload:
   "provider": "web3auth",
   "network": "neo_n3",
   "aa_contract": "0x711c1899a3b7fa0e055ae0d17c9acfcd1bef6423",
-  "account_address": "<raw-20-byte-AA-account-script-hash>",
+  "account_address": "<raw-20-byte-SA-account-script-hash>",
   "account_id_raw": "<raw-20-byte-account-id>",
-  "verifier_contract": "<aa-recovery-verifier-contract-hash>",
-  "account_id": "<aa-account-id>",
+  "verifier_contract": "<sa-recovery-verifier-contract-hash>",
+  "account_id": "<sa-account-id>",
   "new_owner": "0x89b05cac00804648c666b47ecb1c57bc185821b7",
   "recovery_nonce": "7",
   "expires_at": "1735689600",
@@ -286,10 +286,10 @@ Large-JWT alternative:
   "provider": "web3auth",
   "network": "neo_n3",
   "aa_contract": "0x711c1899a3b7fa0e055ae0d17c9acfcd1bef6423",
-  "account_address": "<raw-20-byte-AA-account-script-hash>",
+  "account_address": "<raw-20-byte-SA-account-script-hash>",
   "account_id_raw": "<raw-20-byte-account-id>",
-  "verifier_contract": "<aa-recovery-verifier-contract-hash>",
-  "account_id": "<aa-account-id>",
+  "verifier_contract": "<sa-recovery-verifier-contract-hash>",
+  "account_id": "<sa-account-id>",
   "new_owner": "0x89b05cac00804648c666b47ecb1c57bc185821b7",
   "recovery_nonce": "7",
   "expires_at": "1735689600",
@@ -298,10 +298,10 @@ Large-JWT alternative:
 ```
 
 The worker looks the ref up under its own `MORPHEUS_NETWORK`. In legacy recovery
-tickets `network` names the chain family (`neo_n3`); AA-v3 tickets instead carry
-an opaque signed AA label (for example `neo3-testnet`). Neither selects the ref
+tickets `network` names the chain family (`neo_n3`); SA-v3 tickets instead carry
+an opaque signed SA label (for example `neo3-testnet`). Neither selects the ref
 storage deployment. Any `morpheus_network`, `runtime_network` or `environment`
-assertion on an AA-v3 request must match the worker deployment; conflicting
+assertion on an SA-v3 request must match the worker deployment; conflicting
 aliases fail before lookup. The account address and raw ID are the registered
 20-byte values in Neo internal byte order, not hashes of the textual account ID. The
 Rust enclave host serves only a direct `encrypted_params` today and answers a
@@ -322,7 +322,7 @@ Recommended production model:
   - `id_token = <Web3Auth JWT>`
 - the TEE verifies the JWT and derives the stable provider root internally
 - `provider_uid`, if sent at all, is only treated as an optional consistency check
-- AA recovery verifiers only care about NeoDID tickets derived from that stable identifier
+- SA recovery verifiers only care about NeoDID tickets derived from that stable identifier
 
 推荐生产模式：
 
@@ -333,7 +333,7 @@ Recommended production model:
   - `id_token = <Web3Auth JWT>`
 - TEE 在内部验证 JWT，并派生稳定的 provider 根标识
 - 如果额外传入 `provider_uid`，它只作为可选一致性检查使用
-- AA 恢复验证器只消费由这个稳定标识导出的 NeoDID 票据，不关心底层具体用了 Google、Email 还是 SMS
+- SA 恢复验证器只消费由这个稳定标识导出的 NeoDID 票据，不关心底层具体用了 Google、Email 还是 SMS
 
 ## Recommended Recovery Lifecycle / 推荐恢复流程
 
@@ -355,13 +355,13 @@ Recommended production model:
 5. The verifier marks each `action_nullifier` as used and counts unique approved `master_nullifier` factors.
 6. Once threshold is reached, the verifier opens a pending recovery timelock.
 7. When timelock expires, the verifier finalizes the recovery and switches the verifier-side owner to `newOwner`.
-8. The recovered owner rotates AA admins/managers immediately.
+8. The recovered owner rotates SA admins/managers immediately.
 
 ## Why This Is Better Than Dome-Only Recovery / 为什么优于仅 Dome 恢复
 
-AA already has a dome + oracle inactivity path, but that path is best for inactivity unlocking, not for multi-factor identity recovery.
+SA already has a dome + oracle inactivity path, but that path is best for inactivity unlocking, not for multi-factor identity recovery.
 
-AA 现在已有 dome + oracle 的不活跃恢复通道，但那条路径更适合“不活跃后解锁”，不适合表达多因子身份恢复。
+SA 现在已有 dome + oracle 的不活跃恢复通道，但那条路径更适合“不活跃后解锁”，不适合表达多因子身份恢复。
 
 This NeoDID-based model adds:
 
@@ -394,14 +394,14 @@ Do not ship this flow without:
 - `usedActionNullifier`
 - 恢复完成后的管理员轮换
 
-## Recommended AA-Side Contract Interface / 推荐的 AA 侧接口
+## Recommended SA-Side Contract Interface / 推荐的 SA 侧接口
 
 Suggested verifier-side interface:
 
 ```csharp
 public static void SetupRecovery(
     ByteString accountId,
-    UInt160 aaContract,
+    UInt160 saContract,
     ByteString[] allowedMasterNullifiers,
     BigInteger threshold,
     BigInteger timelockSeconds);
@@ -428,8 +428,8 @@ Implemented here:
 - relayer routing support for `neodid_recovery_ticket`
 - on-chain callback envelope preservation for recovery ticket fields
 
-Still belongs to the AA repository:
+Still belongs to the SA repository:
 
 - concrete `MorpheusSocialRecoveryVerifier` contract
-- verifier deployment and live AA integration tests
-- frontend recovery wizard inside `neo-abstract-account`
+- verifier deployment and live SA integration tests
+- frontend recovery wizard inside `neo-os-aa`

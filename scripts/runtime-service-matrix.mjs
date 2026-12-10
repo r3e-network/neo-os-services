@@ -719,7 +719,7 @@ export const RUNTIME_SERVICE_MATRIX = [
       };
     },
     requiredFields: ['mode', 'approved', 'verification'],
-    description: 'AA paymaster authorization policy.',
+    description: 'SA paymaster authorization policy.',
   }),
   baseProbe({
     id: 'chain:sign-payload',

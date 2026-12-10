@@ -41,7 +41,7 @@ This account still exists in local environments and old runtime envs, but the pr
 
 Current use:
 
-- AA relay validation
+- SA relay validation
 - paymaster validation
 - emergency testnet top-ups for oracle and miniapp smoke accounts
 
@@ -124,11 +124,11 @@ env MORPHEUS_CONTROL_PLANE_URL=https://control.meshmini.app npm run smoke:contro
 npm run once:relayer
 ```
 
-### AA
+### SA
 
 ```bash
-cd <abstract-account-repo-root>
-dotnet test neo-abstract-account.sln -c Release --nologo
+cd <smart-account-repo-root>
+dotnet test SmartAccount.sln -c Release --nologo
 bash scripts/verify_repo.sh
 ```
 
@@ -136,20 +136,20 @@ bash scripts/verify_repo.sh
 
 ```bash
 cd <neo-os-web-repo-root>
-AA_TEST_WIF=... ORACLE_TEST_WIF=... NEO_TESTNET_WIF=... npm run test:testnet:direct
+SA_TEST_WIF=... ORACLE_TEST_WIF=... NEO_TESTNET_WIF=... npm run test:testnet:direct
 ```
 
 ### Full-stack testnet
 
 ```bash
 cd <neo-os-web-repo-root>
-AA_TEST_WIF=... ORACLE_TEST_WIF=... NEO_TESTNET_WIF=... npm run test:testnet:full-stack
+SA_TEST_WIF=... ORACLE_TEST_WIF=... NEO_TESTNET_WIF=... npm run test:testnet:full-stack
 ```
 
 ## Known Non-Blocking Residuals
 
 - `Unknown script container` may appear while polling `getApplicationLog` on testnet. Current validation scripts already retry through it.
-- `neo-abstract-account` still has low-severity frontend audit findings in the `@web3auth` dependency chain.
+- `neo-os-aa` still has low-severity frontend audit findings in the `@web3auth` dependency chain.
 - `neo-os-web` root workspace audit can still differ from `platform/host-app` package audit because workspace hoisting and shared dependency trees are not identical.
 
 ## Operator Guidance

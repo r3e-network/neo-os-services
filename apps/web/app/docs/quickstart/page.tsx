@@ -60,7 +60,7 @@ export default function DocsQuickstart() {
           </span>
         </div>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '0.85rem' }}>
-          The Morpheus paymaster-backed AA relay path has already been validated end-to-end on Neo
+          The Morpheus paymaster-backed SA relay path has already been validated end-to-end on Neo
           N3 testnet, including account registration, verifier update, paymaster approval, relay
           submission, and on-chain <code>executeUserOp</code> success.
         </p>

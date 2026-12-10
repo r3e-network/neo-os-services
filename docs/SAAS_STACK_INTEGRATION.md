@@ -80,7 +80,7 @@ Checkly owns active synthetic verification for:
 - oracle web
 - control plane
 - edge gateway
-- selected AA frontend surfaces
+- selected SA frontend surfaces
 
 Key files:
 
