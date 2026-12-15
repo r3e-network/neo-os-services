@@ -56,6 +56,7 @@ const YAHOO_SYMBOLS = {
 };
 
 function positive(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value))) return null;
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
@@ -173,7 +174,10 @@ export function consensus(quotes) {
   return { ok: true, price, sources: quotes.map((q) => q.source), consensus: 'cross_checked' };
 }
 
-export async function collectPrices(symbols, { fetchImpl = globalThis.fetch, log = () => {} } = {}) {
+export async function collectPrices(
+  symbols,
+  { fetchImpl = globalThis.fetch, requireCrossCheck = false } = {}
+) {
   const pairs = [...new Set(symbols)];
   const [binance, okx, gate, coingecko, kraken, yahoo] = await Promise.all([
     fromBinance(pairs, fetchImpl).catch(() => ({})),
@@ -181,7 +185,8 @@ export async function collectPrices(symbols, { fetchImpl = globalThis.fetch, log
     fromGate(pairs, fetchImpl).catch(() => ({})),
     fromCoinGecko(pairs, fetchImpl).catch(() => ({})),
     fromKraken(pairs, fetchImpl).catch(() => ({})),
-    fromYahoo(pairs, fetchImpl).catch(() => ({})),
+    // Daily closes carry no real-time observation timestamp.
+    requireCrossCheck ? {} : fromYahoo(pairs, fetchImpl).catch(() => ({})),
   ]);
   const prices = {};
   const detail = {};
@@ -197,6 +202,14 @@ export async function collectPrices(symbols, { fetchImpl = globalThis.fetch, log
     if (quotes.length === 0) { rejected[pair] = 'no_source'; continue; }
     const result = consensus(quotes);
     if (!result.ok) { rejected[pair] = result.reason; continue; }
+    if (requireCrossCheck && result.consensus !== 'cross_checked') {
+      rejected[pair] = 'insufficient_sources';
+      continue;
+    }
+    if (!Number.isFinite(result.price) || result.price <= 0) {
+      rejected[pair] = 'invalid_median';
+      continue;
+    }
     prices[pair] = result.price;
     detail[pair] = { sources: result.sources, consensus: result.consensus };
   }

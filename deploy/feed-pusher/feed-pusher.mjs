@@ -632,15 +632,22 @@ async function td(syms) {
     throw new Error('TwelveData non-JSON (HTTP ' + r.status + ')');
   }
   return parseTwelveDataPrices(r, j, mapped);
+}
 
-// Multi-source price collection wrapper (zero-cost alternative to TwelveData)
-async function collectPricesMultiSource(syms) {
-  const { prices, detail, rejected } = await collectMultiSourcePrices(syms, { log });
+// The general collector also supports single-source diagnostics and daily
+// closing prices. Neither qualifies as a live quote for this writer.
+export async function collectPricesMultiSource(syms, fetchImpl = globalThis.fetch) {
+  const { prices, rejected } = await collectMultiSourcePrices(syms, {
+    fetchImpl,
+    requireCrossCheck: true,
+  });
   for (const [pair, reason] of Object.entries(rejected)) {
     log(`⚠️ Multi-source rejected ${pair}: ${reason}`);
   }
+  if (syms.length && !Object.keys(prices).length) {
+    throw new Error('Multi-source returned no cross-checked prices');
+  }
   return prices;
-}
 }
 
 // ── Neo N3 (NeoVM) chain: MorpheusDataFeed, signed by the 8787 enclave updater ─
@@ -2253,7 +2260,7 @@ if (process.env.FEED_PUSHER_SKIP_MAIN !== '1') {
     const chainErrors = [];
     try {
       if (USE_MULTI_SOURCE) {
-        log('Using multi-source price collection (Binance/OKX/Gate/CoinGecko/Kraken/Yahoo)');
+        log('Using multi-source price collection (Binance/OKX/Gate/CoinGecko/Kraken)');
         prices = await collectPricesMultiSource(fetchSet);
       } else {
         prices = await td(fetchSet);
@@ -2267,14 +2274,14 @@ if (process.env.FEED_PUSHER_SKIP_MAIN !== '1') {
     if (!fetchError) {
       // Consecutive-cycle missing-symbol alerting: only symbols this run actually
       // requested are counted (per-chain timer units leave the other chain's
-      // counters untouched). A TD outage fails the cycle above, so misses here
-      // mean TwelveData answered without that symbol.
+      // counters untouched). A provider outage fails the cycle above, so misses
+      // here indicate a symbol without an accepted quote.
       const { counts, alerts } = trackMissingSymbols(readMissingState(), fetchSet, prices);
       writeMissingState(counts);
       missingAlerts = alerts;
       for (const alert of alerts) {
         log(
-          `⚠️ ALERT: ${alert.symbol} missing from TwelveData for ${alert.cycles} consecutive cycles — prune it from SYMBOLS or fix the feed`
+          `⚠️ ALERT: ${alert.symbol} missing from ${USE_MULTI_SOURCE ? 'multi-source' : 'TwelveData'} for ${alert.cycles} consecutive cycles — prune it from SYMBOLS or fix the feed`
         );
       }
       for (const chain of CHAINS) {
