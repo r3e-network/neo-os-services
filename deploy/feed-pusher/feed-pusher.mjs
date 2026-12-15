@@ -281,62 +281,118 @@ function readWriteBudgetState(statePath) {
       `daily write budget state unreadable (fail-closed): ${error instanceof Error ? error.message : error}; fix or remove ${statePath}`
     );
   }
+  // Only the unversioned {day, count} pair is unambiguous. Read it in place,
+  // preserving the original bytes until a successful v1 budget update.
+  const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  const { day } = record;
+  const hasCount = Object.hasOwn(record, 'count');
+  const legacy = hasCount && Object.hasOwn(record, 'day') && Object.keys(record).length === 2;
+  const writes = legacy ? record.count : record.writes;
+  // Date.parse alone can normalize impossible dates such as February 30.
+  const start = typeof day === 'string' ? Date.parse(`${day}T00:00:00Z`) : NaN;
   if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    typeof parsed.day !== 'string' ||
-    typeof parsed.count !== 'number'
+    (!legacy && (record.version !== 1 || hasCount)) ||
+    !Number.isFinite(start) ||
+    utcDay(start) !== day ||
+    !Number.isSafeInteger(writes) ||
+    writes < 0
   ) {
     throw new FeedWriteBudgetError(
       'write_budget_state_invalid',
-      `daily write budget state malformed (fail-closed): fix or remove ${statePath}`
+      `daily write budget state is not a valid day and count (fail-closed); fix or remove ${statePath}`
     );
   }
-  return parsed;
+  return { day, writes };
 }
 
-function writeWriteBudgetState(statePath, state) {
+function persistWriteBudgetState(statePath, { day, writes }, nowMs) {
+  const temp = `${statePath}.${process.pid}.tmp`;
   try {
-    writeFileSync(statePath, JSON.stringify(state));
+    writeFileSync(
+      temp,
+      JSON.stringify({ version: 1, day, writes, updated_at: new Date(nowMs).toISOString() })
+    );
+    renameSync(temp, statePath);
   } catch (error) {
     throw new FeedWriteBudgetError(
-      'write_budget_state_write_failed',
-      `daily write budget state write failed (fail-closed): ${error instanceof Error ? error.message : error}`
+      'write_budget_state_unwritable',
+      `daily write budget state cannot be saved (fail-closed): ${error instanceof Error ? error.message : error}`
     );
   }
 }
 
-function checkWriteBudget(statePath, limit, network) {
+// Counts one write against `limit` for the UTC day of `nowMs` and returns the reservation, or throws
+// when the day's budget is spent. The later of the stored day and today wins, so a clock that moves
+// back cannot hand out a fresh day.
+export function reserveWriteBudget({ statePath, limit, nowMs = Date.now() }) {
+  const today = utcDay(nowMs);
   const state = readWriteBudgetState(statePath);
-  const now = Date.now();
-  const day = utcDay(now);
-  if (!state || state.day !== day) {
-    writeWriteBudgetState(statePath, { day, count: 0 });
-    return { ok: true, remaining: limit };
+  const day = state && state.day > today ? state.day : today;
+  const used = state && state.day === day ? state.writes : 0;
+  if (used >= limit) {
+    const nextDay = utcDay(Date.parse(`${day}T00:00:00Z`) + 86_400_000);
+    throw new FeedWriteBudgetError(
+      'write_budget_exhausted',
+      `daily write budget exhausted: ${used} of ${limit} writes already made for UTC day ${day} ` +
+        `(MAX_WRITES_PER_DAY=${limit}); refusing to broadcast another transaction until ${nextDay}T00:00:00Z`
+    );
   }
-  if (state.count >= limit) {
-    return {
-      ok: false,
-      remaining: 0,
-      reason: `daily write budget exhausted: ${state.count}/${limit} writes used for ${day}`,
-    };
-  }
-  return { ok: true, remaining: limit - state.count };
+  persistWriteBudgetState(statePath, { day, writes: used + 1 }, nowMs);
+  return { statePath, day, used: used + 1, limit };
 }
 
-function recordWrite(statePath) {
+// Gives one reserved write back (same day only, never below zero).
+export function releaseWriteBudget({ statePath, reservation }) {
   const state = readWriteBudgetState(statePath);
-  const now = Date.now();
-  const day = utcDay(now);
-  if (!state || state.day !== day) {
-    writeWriteBudgetState(statePath, { day, count: 1 });
-  } else {
-    writeWriteBudgetState(statePath, { day, count: state.count + 1 });
+  if (!state || state.day !== reservation.day || state.writes < 1) return;
+  persistWriteBudgetState(statePath, { day: state.day, writes: state.writes - 1 }, Date.now());
+}
+
+const WRITE_BUDGET_STATE = `${PUSH_STATUS}.write-budget.json`;
+const writeBudgetFromEnv = {
+  ...parseDailyWriteLimit(process.env.MAX_WRITES_PER_DAY),
+  statePath: WRITE_BUDGET_STATE,
+};
+let writeBudgetOverride = null;
+
+export function __setWriteBudgetForTests(budget) {
+  writeBudgetOverride = budget && typeof budget === 'object' ? budget : null;
+}
+
+export function __resetWriteBudgetForTests() {
+  writeBudgetOverride = null;
+}
+
+// With no cap configured (a TestNet pusher, or a direct import) nothing is counted; a cap that is
+// configured but unusable refuses the write rather than being ignored.
+function reserveFeedWrite(chain) {
+  try {
+    const budget = writeBudgetOverride || writeBudgetFromEnv;
+    if (budget.error) throw new FeedWriteBudgetError('write_budget_config_invalid', budget.error);
+    if (budget.limit == null) return null;
+    const reservation = reserveWriteBudget({
+      statePath: budget.statePath,
+      limit: budget.limit,
+      nowMs: typeof budget.now === 'function' ? budget.now() : Date.now(),
+    });
+    log(
+      `[${chain}] write budget ${reservation.used}/${reservation.limit} for UTC day ${reservation.day}`
+    );
+    return reservation;
+  } catch (error) {
+    if (error instanceof FeedWriteBudgetError) log(`[${chain}] ⚠️ ALERT: ${error.message}`);
+    throw error;
   }
 }
 
-
-
+function releaseFeedWrite(reservation) {
+  if (!reservation) return;
+  try {
+    releaseWriteBudget({ statePath: reservation.statePath, reservation });
+  } catch (error) {
+    log(`write budget release failed: ${error instanceof Error ? error.message : error}`);
+  }
+}
 
 // TwelveData provider symbols are an EXPLICIT per-pair table, never a guess.
 //
@@ -639,12 +695,14 @@ async function ensureValidatedN3Rpcs() {
 }
 
 async function defaultN3Rpc(method, params) {
+  const write = method === 'sendrawtransaction';
   let lastErr;
   const urls = await ensureValidatedN3Rpcs();
   for (const url of urls) {
     try {
       const r = await fetch(url, {
         method: 'POST',
+        ...(write && { redirect: 'error' }),
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
         signal: AbortSignal.timeout(15000),
@@ -656,13 +714,50 @@ async function defaultN3Rpc(method, params) {
       } catch {
         throw new Error('non-JSON from ' + url.replace(/^https?:\/\//, '').split('/')[0]);
       }
-      if (j.error) throw new Error(method + ': ' + JSON.stringify(j.error).slice(0, 120));
+      if (
+        write &&
+        (!r.ok ||
+          j?.jsonrpc !== '2.0' ||
+          j.id !== 1 ||
+          (Object.hasOwn(j, 'error') && Object.hasOwn(j, 'result')))
+      ) {
+        throw new Error('sendrawtransaction response did not prove the outcome');
+      }
+      if (j.error) {
+        const error = new Error(method + ': ' + JSON.stringify(j.error).slice(0, 120));
+        // Preserve the correlated node decision even if the log message is truncated.
+        if (write) error.feedRefusal = { code: j.error.code, message: j.error.message };
+        throw error;
+      }
       return j.result;
     } catch (e) {
+      // Only reads can fail over here. The writer must first reconcile
+      // the signed hash before a bounded retry of the same identity.
+      if (write) throw e;
       lastErr = e;
     }
   }
   throw lastErr;
+}
+
+// A network error, an unreadable response, or a generic RPC error does
+// not prove the write was refused. Only refund a documented node rejection.
+function confirmedFeedRefusal(error) {
+  if (!(error instanceof Error) || classifyBroadcastOutcome(error).kind !== 'rejection') {
+    return false;
+  }
+  let detail = error.feedRefusal;
+  if (!detail && n3rpcImpl !== defaultN3Rpc) {
+    // Existing injected RPC adapters only expose the method-prefixed JSON error.
+    const prefix = 'sendrawtransaction: ';
+    if (!error.message.startsWith(prefix)) return false;
+    try {
+      detail = JSON.parse(error.message.slice(prefix.length));
+    } catch {
+      return false;
+    }
+  }
+  return detail?.code === -511 && detail.message === 'Insufficient funds';
 }
 
 // Injectable RPC seam so the flag-on pushNeoN3 cycle is unit-testable end-to-end
@@ -1338,7 +1433,17 @@ async function submitSignedFeedTx({
     if (typeof onSigned === 'function') await onSigned(identity, signed);
   }
   try {
-    const res = await n3rpc('sendrawtransaction', [identity.rawTx]);
+    // Resolve the endpoint before charging. Once a write is attempted,
+    // preserve the reservation unless the node explicitly rejected it.
+    if (n3rpcImpl === defaultN3Rpc) await ensureValidatedN3Rpcs();
+    const reservation = reserveFeedWrite('neo-n3');
+    let res;
+    try {
+      res = await n3rpc('sendrawtransaction', [identity.rawTx]);
+    } catch (error) {
+      if (confirmedFeedRefusal(error)) releaseFeedWrite(reservation);
+      throw error;
+    }
     const hash = assertBroadcastAccepted(res);
     if (String(hash).replace(/^0x/i, '').toLowerCase() !== identity.hash.replace(/^0x/i, '')) {
       throw new Error(
@@ -1431,7 +1536,17 @@ async function pushNeoN3PerPair({
     return report;
   }
   let previousTxParams = null;
+  let budgetRefusal = null;
   for (const entry of planned) {
+    if (budgetRefusal) {
+      // The day's write budget is spent: do not sign the remaining pairs only to have each refused.
+      applyWriteConfirmation(report, {
+        pairs: [entry.pair],
+        confirmation: { status: 'failed', reason: budgetRefusal.message },
+        attempt: 1,
+      });
+      continue;
+    }
     let retainedIdentity = null;
     let settled = false;
     for (let attempt = 1; attempt <= PER_PAIR_ATTEMPTS; attempt += 1) {
@@ -1481,6 +1596,7 @@ async function pushNeoN3PerPair({
         break;
       } catch (error) {
         if (error && error.feedIdentity) retainedIdentity = error.feedIdentity;
+        if (error instanceof FeedWriteBudgetError) budgetRefusal = error;
         const retryable = isRetryablePerPairError(error) && attempt < PER_PAIR_ATTEMPTS;
         log(
           `[neo-n3] updateFeed ${entry.pair} attempt ${attempt}/${PER_PAIR_ATTEMPTS} ` +
@@ -1520,7 +1636,8 @@ async function pushNeoN3PerPair({
     throw new Error(
       `[neo-n3] per-pair updateFeed partial failure: failed=${report.failed.join(',')} ` +
         `pending=${report.pending.join(',')} confirmed=${report.confirmed.length} ` +
-        `txids=${report.txids.join(',')}`
+        `txids=${report.txids.join(',')}` +
+        (budgetRefusal ? ` ${budgetRefusal.message}` : '')
     );
   }
   log(

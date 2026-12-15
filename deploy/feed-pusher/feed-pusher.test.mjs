@@ -1918,3 +1918,140 @@ test('CU-11: a TwelveData 401 reaches the writer status as a provider failure th
     rmSync(process.env.PUSH_STATUS, { force: true });
   }
 });
+
+test('CU-11: persisted quota migrates the exact legacy shape on the next successful write', () => {
+  const { dir, statePath } = budgetFixture();
+  try {
+    const day = '2026-10-05';
+    writeFileSync(statePath, JSON.stringify({ day, count: 6 }));
+    const reservation = reserveWriteBudget({ statePath, limit: 7, nowMs: BUDGET_DAY_NOON });
+    assert.equal(reservation.used, 7);
+    const stored = readBudget(statePath);
+    assert.equal(stored.version, 1);
+    assert.equal(stored.day, day);
+    assert.equal(stored.writes, 7);
+    assert.equal(Object.hasOwn(stored, 'count'), false);
+    releaseWriteBudget({ statePath, reservation });
+    assert.equal(readBudget(statePath).writes, 6);
+    writeFileSync(statePath, JSON.stringify({ ...stored, note: 'v1 metadata', writes: 6 }));
+    assert.equal(reserveWriteBudget({ statePath, limit: 7, nowMs: BUDGET_DAY_NOON }).used, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CU-11: persisted quota preserves spent legacy days across clock rollback and UTC rollover', () => {
+  const { dir, statePath } = budgetFixture();
+  try {
+    const raw = JSON.stringify({ count: 7, day: '2028-02-29' });
+    writeFileSync(statePath, raw);
+    const next = Date.UTC(2028, 2, 1);
+    for (const nowMs of [next - 1, next - 86400001]) {
+      assert.throws(() => reserveWriteBudget({ statePath, limit: 7, nowMs }), {
+        code: 'write_budget_exhausted',
+      });
+      assert.equal(readFileSync(statePath, 'utf8'), raw);
+    }
+    assert.equal(reserveWriteBudget({ statePath, limit: 7, nowMs: next }).used, 1);
+    assert.equal(readBudget(statePath).day, '2028-03-01');
+    assert.equal(readBudget(statePath).version, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CU-11: persisted quota rejects ambiguous, invalid and impossible dates before rollover', () => {
+  const { dir, statePath } = budgetFixture();
+  try {
+    const day = '2026-02-28';
+    for (const state of [
+      { day, count: 7, writes: 0, version: 1 },
+      { day, count: 7, version: 1 },
+      { day, count: 7, writes: 0 },
+      { day, count: 7, extra: true },
+      { day, writes: 0 },
+      { day, count: -1 },
+      { day, count: 1.5 },
+      { day, count: '7' },
+      { day, count: Number.MAX_SAFE_INTEGER + 1 },
+      { day: '2026-02-29', count: 7 },
+      { day: '2026-02-29', version: 1, writes: 7 },
+      { day: '2026-04-31', version: 1, writes: 7 },
+      { day: '2026-02-28T00:00:00Z', count: 7 },
+    ]) {
+      const raw = JSON.stringify(state);
+      writeFileSync(statePath, raw);
+      assert.throws(
+        () => reserveWriteBudget({ statePath, limit: 7, nowMs: BUDGET_DAY_NOON }),
+        { code: 'write_budget_state_invalid' },
+        raw
+      );
+      assert.equal(readFileSync(statePath, 'utf8'), raw);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Exercise the default JSON-RPC transport, not the injected one. A second
+// node would reject the same transaction even if the first accepted it.
+for (const [outcome, expectedWrites] of [
+  ['non-JSON', 6],
+  ['transport without code', 6],
+  ['HTTP 503', 6],
+  ['wrong id', 6],
+  ['wrong protocol', 6],
+  ['unknown RPC error', 6],
+  ['conflicting response', 6],
+  ['null result and refusal', 6],
+  ['node refusal with data', 5],
+  ['node refusal', 5],
+]) {
+  test('CU-11: do not fan out a broadcast after ' + outcome, async (t) => {
+    const { __setFeedTargetForTests, __resetFeedTargetForTests } =
+      await import('./feed-pusher.mjs');
+    const rpcs = ['https://one.invalid', 'https://two.invalid'];
+    const sent = [];
+    __setFeedTargetForTests({ ...FEED_TARGET, rpcs });
+    t.after(__resetFeedTargetForTests);
+    await withWritableMainnet({ seed: 5, limit: 6 }, async ({ now, statePath }) => {
+      __resetN3RpcForTests();
+      t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+        const { id, method, params } = JSON.parse(body);
+        const reply = { id, jsonrpc: '2.0' };
+        if (method === 'sendrawtransaction') {
+          sent.push(url);
+          if (sent.length === 1) {
+            if (outcome === 'non-JSON') return new Response('gateway error');
+            if (outcome === 'transport without code') throw new TypeError('fetch failed');
+            if (outcome === 'wrong id') reply.id = id + 1;
+            if (outcome === 'wrong protocol') reply.jsonrpc = '1.0';
+          }
+          reply.error = { code: -511, message: 'Insufficient funds' };
+          if (outcome === 'unknown RPC error') reply.error.code = -32603;
+          if (outcome === 'conflicting response') reply.result = { hash: '0x1111' };
+          if (outcome === 'null result and refusal') reply.result = null;
+          if (outcome === 'node refusal with data') reply.error.data = 'x'.repeat(200);
+          return Response.json(reply, { status: outcome === 'HTTP 503' ? 503 : 200 });
+        }
+        const pair = { pair: 'TWELVEDATA:NEO-USD', round: 1, price: 5, ts: now - 3600 };
+        reply.result =
+          provenWriteRpc(method, params) ??
+          {
+            getAllFeedRecords: haltAllRecords([pair]),
+            balanceOf: { state: 'HALT', stack: [{ type: 'Integer', value: '2000000000' }] },
+            getblockcount: 5_000_000,
+            invokescript: { state: 'HALT', gasconsumed: '1234567' },
+            calculatenetworkfee: { networkfee: '234567' },
+          }[method === 'invokefunction' ? params[1] : method];
+        assert.notEqual(reply.result, undefined, 'unexpected RPC ' + method);
+        return Response.json(reply);
+      });
+      await assert.rejects(() => pushNeoN3({ 'NEO-USD': 5.25 }, now));
+      assert.deepEqual(
+        { sent, writes: readBudget(statePath).writes },
+        { sent: [rpcs[0]], writes: expectedWrites }
+      );
+    });
+  });
+}
