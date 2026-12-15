@@ -1129,3 +1129,132 @@ test('a broken cache falls back to the origin without failing a fresh response',
   await read(path);
   assert.equal(calls.length, 2);
 });
+
+const hostedWeb = 'https://oracle.neoos.network';
+function readHosted(path, init) {
+  return worker.fetch(
+    new Request('https://edge.neoos.network/' + path, init),
+    createEnv({ MORPHEUS_MAINNET_ORIGIN_URL: hostedWeb, MORPHEUS_TESTNET_ORIGIN_URL: hostedWeb }),
+    createCtx()
+  );
+}
+
+test('hosted Web uses public reads for origin and status probes', async () => {
+  global.caches = createCaches();
+  const calls = [];
+  global.fetch = async (request) => {
+    calls.push(request);
+    return Response.json({ ready: true, status: 'ok', network: 'mainnet' });
+  };
+  const options = {
+    headers: { authorization: 'placeholder', cookie: 'sample=1', 'x-api-key': 'placeholder' },
+  };
+  await readHosted('mainnet/health?extra=1&network=testnet', options);
+  await readHosted('mainnet/v1/status', options);
+  assert.equal((await readHosted('mainnet/providers', { method: 'POST' })).status, 405);
+  assert.equal(calls.length, 3);
+  for (const call of calls) {
+    assert.equal(new URL(call.url).origin, hostedWeb);
+    assert.equal(new URL(call.url).search, '?network=mainnet');
+    assert.equal(call.redirect, 'manual');
+    for (const k of ['authorization', 'cookie', 'x-api-key']) assert(!call.headers.has(k));
+  }
+});
+
+test('hosted Web does not cache an unavailable key or a stale quote under an old successful status', async () => {
+  let writes = 0;
+  global.caches = createCaches();
+  global.caches.default.put = async () => {
+    writes++;
+  };
+  for (const [path, payload] of [
+    [
+      'oracle/public-key',
+      { available: false, public_key: null, error: 'oracle_public_key_unavailable' },
+    ],
+    ['feeds/price/NEO-USD', { status: 'stale', error: 'feed_quote_stale' }],
+    ['prices/NEO-USD', { status: 'unavailable' }],
+  ]) {
+    global.fetch = async () =>
+      Response.json(payload, { headers: { 'cache-control': 'public, max-age=30' } });
+    const r = await readHosted('testnet/' + path);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await r.json(), payload);
+  }
+  assert.equal(writes, 0);
+});
+
+test('hosted Web checks the network on body, header and cache confirmations', async () => {
+  global.caches = createCaches();
+  for (const [path, payload] of [
+    [
+      'feeds/status',
+      Response.json({ network: 'mainnet' }, { headers: { 'x-morpheus-network': 'testnet' } }),
+    ],
+    [
+      'feeds/status',
+      Response.json({ network: 'testnet' }, { headers: { 'x-morpheus-network': 'mainnet' } }),
+    ],
+    ['feeds/status', new Response(null, { status: 304 })],
+    ['oracle/public-key', Response.json({ available: true, source: { network: 'mainnet' } })],
+    ['prices/NEO-USD', Response.json({ status: 'ok', contract: 'unexpected', stale: false })],
+    ['prices/NEO-USD', new Response('bad payload')],
+  ]) {
+    global.fetch = async () => payload;
+    const r = await readHosted('testnet/' + path);
+    assert.equal(r.status, 503, path);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+  global.fetch = async () =>
+    new Response(null, { status: 304, headers: { 'x-morpheus-network': 'testnet' } });
+  assert.equal(
+    (await readHosted('testnet/feeds/status', { headers: { 'if-none-match': '"same"' } })).status,
+    304
+  );
+});
+
+test('hosted Web caches only current chain results in its own cache namespace', async () => {
+  const catalog = await (await readHosted('mainnet/api/runtime/catalog')).json();
+  const contracts = catalog.networks.mainnet.contracts;
+  const writes = [];
+  global.caches = createCaches();
+  global.caches.default.put = async (req) => {
+    writes.push(req.url);
+  };
+  for (const [path, payload] of [
+    [
+      'oracle/public-key',
+      {
+        available: true,
+        public_key: 'example',
+        source: { network: 'mainnet', oracle_contract: contracts.morpheusOracle },
+      },
+    ],
+    [
+      'feeds/price/NEO-USD',
+      { status: 'ok', price: 1, stale: false, contract: contracts.morpheusDatafeed },
+    ],
+  ]) {
+    global.fetch = async () =>
+      Response.json(payload, { headers: { 'cache-control': 'public, max-age=10' } });
+    const r = await readHosted('mainnet/' + path);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=10');
+  }
+  assert.equal(writes.length, 2);
+  assert(writes.every((url) => new URL(url).pathname.startsWith('/__morpheus/web-v3/mainnet/')));
+});
+
+test('hosted Web declines unready and contradictory health reports', async () => {
+  global.caches = createCaches();
+  for (const body of [
+    { network: 'testnet', status: 'ok', ready: true },
+    { network: 'mainnet', status: 'degraded', ready: false },
+  ]) {
+    global.fetch = async () => Response.json(body);
+    const r = await readHosted('mainnet/health');
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+});

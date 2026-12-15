@@ -13,7 +13,7 @@ function request(signal?: AbortSignal) {
 }
 function fixture() {
   const data = [
-    { provider_id: 'source', enabled: true, config: { apiKey: 'synthetic-1234', symbol: 'TEST' } },
+    { provider_id: 'source', enabled: true, config: { apiKey: 'example 1234', symbol: 'TEST' } },
   ];
   const query = {
     from: vi.fn().mockReturnThis(),

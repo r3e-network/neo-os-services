@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GET as state } from '@/app/api/onchain/state/route';
 import { GET as aggregate } from '@/app/api/onchain/aggregate/route';
 import { GET as status } from '@/app/api/feeds/status/route';
@@ -7,6 +7,14 @@ import { GET as metadata } from '@/app/api/oracle/public-key/route';
 import { resetOnchainStateCache, fetchFeedState } from '@/lib/onchain-state';
 import { resetFeedsStatusCache } from '@/lib/feeds-status';
 import { resetRateLimitMap } from '@/lib/rate-limit';
+
+// Loading the real networks module in the partial mock reads the default
+// network before tests begin. Match the explicit testnet requests below.
+vi.hoisted(() => {
+  vi.stubEnv('MORPHEUS_NETWORK', 'testnet');
+  vi.stubEnv('NEXT_PUBLIC_MORPHEUS_NETWORK', 'testnet');
+});
+afterAll(() => vi.unstubAllEnvs());
 
 vi.mock('@/lib/operation-logs', () => ({ recordOperationLog: vi.fn() }));
 vi.mock('@/lib/runtime-status', () => ({

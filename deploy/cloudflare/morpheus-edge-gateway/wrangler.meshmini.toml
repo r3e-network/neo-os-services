@@ -12,11 +12,11 @@ MORPHEUS_NETWORK = "mainnet"
 # Origin is the apps/web public API; the worker's mapToAppBackendPath() rewrites the
 # legacy /<net>/<path> shape onto /api/... routes (which serve trustlessly from
 # on-chain + the attested box). No path suffix here.
-MORPHEUS_ORIGIN_URL = "https://www.morpheus-matrix.dev"
-MORPHEUS_MAINNET_ORIGIN_URL = "https://www.morpheus-matrix.dev"
-MORPHEUS_TESTNET_ORIGIN_URL = "https://www.morpheus-matrix.dev"
-MORPHEUS_MAINNET_FEED_ORIGIN_URL = "https://www.morpheus-matrix.dev"
-MORPHEUS_TESTNET_FEED_ORIGIN_URL = "https://www.morpheus-matrix.dev"
+MORPHEUS_ORIGIN_URL = "https://oracle.neoos.network"
+MORPHEUS_MAINNET_ORIGIN_URL = "https://oracle.neoos.network"
+MORPHEUS_TESTNET_ORIGIN_URL = "https://oracle.neoos.network"
+MORPHEUS_MAINNET_FEED_ORIGIN_URL = "https://oracle.neoos.network"
+MORPHEUS_TESTNET_FEED_ORIGIN_URL = "https://oracle.neoos.network"
 # Attested box runtime, for the self-gated confidential routes (/oracle/decrypt,
 # /oracle/message-reveal). The edge supplies the box token (MORPHEUS_RUNTIME_BOX_TOKEN
 # secret, falling back to MORPHEUS_ORIGIN_TOKEN); the in-TEE worker enforces

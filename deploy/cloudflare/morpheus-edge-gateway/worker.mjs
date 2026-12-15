@@ -308,7 +308,8 @@ function publicCacheEntry(request, routing, appPath, originRequest) {
   // change must not reuse an entry for another chain. Both price spellings
   // and a URL-encoded provider colon hit the same representation.
   const key = new URL(request.url);
-  key.pathname = '/__morpheus/v2/' + routing.network + path;
+  const prefix = routing.originBaseUrl === PUBLIC_WEB ? '/__morpheus/web-v3/' : '/__morpheus/v2/';
+  key.pathname = prefix + routing.network + path;
   key.search = new URL(originRequest.url).search;
   key.searchParams.sort();
   return {
@@ -441,6 +442,25 @@ async function applyUpstashRateLimitImpl(request, env, routeKey) {
   return json(503, { error: 'rate_limit_backend_unavailable', route: routeKey });
 }
 
+// The deployed public Web reader needs neither caller cookies nor service
+// credentials. This does not affect box requests or other private origins.
+const PUBLIC_WEB = 'https://oracle.neoos.network';
+function webHeaders(request, env, routing) {
+  if (routing.originBaseUrl === PUBLIC_WEB) {
+    const headers = new Headers({ accept: 'application/json' });
+    for (const key of ['if-none-match', 'if-modified-since', 'cache-control']) {
+      if (request.headers.has(key)) headers.set(key, request.headers.get(key));
+    }
+    return headers;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete('host');
+  if (!headers.has('authorization') && trimString(env.MORPHEUS_ORIGIN_TOKEN)) {
+    headers.set('authorization', 'Bearer ' + trimString(env.MORPHEUS_ORIGIN_TOKEN));
+  }
+  return headers;
+}
+
 function buildOriginRequest(request, env, routing, appPath) {
   const incomingUrl = new URL(request.url);
   const originBaseUrl = routing.originBaseUrl;
@@ -452,14 +472,12 @@ function buildOriginRequest(request, env, routing, appPath) {
   // any other incoming query params onto it.
   const target = new URL(`${originBaseUrl}${appPath}`);
   for (const [k, v] of incomingUrl.searchParams) {
+    if (originBaseUrl === PUBLIC_WEB && !['provider', 'provider_params', 'view'].includes(k))
+      continue;
     if (!target.searchParams.has(k)) target.searchParams.set(k, v);
   }
   const targetUrl = target.toString();
-  const headers = new Headers(request.headers);
-  headers.delete('host');
-  if (!headers.has('authorization') && trimString(env.MORPHEUS_ORIGIN_TOKEN)) {
-    headers.set('authorization', `Bearer ${trimString(env.MORPHEUS_ORIGIN_TOKEN)}`);
-  }
+  const headers = webHeaders(request, env, routing);
   headers.set('x-forwarded-proto', 'https');
   headers.set('x-edge-route', incomingUrl.pathname);
   headers.set('x-morpheus-network', routing.network);
@@ -512,7 +530,81 @@ function decorateGatewayResponse(response, routing, routeKey) {
   return response;
 }
 
+// During the Web upgrade the hosted backend still returns HTTP 200 for
+// unavailable keys and stale quotes. Keep those envelopes but never cache
+// them. Only admit an active value for the requested chain.
+async function verifyPublicRead(response, routing, appPath) {
+  const network = routing.network;
+  const key = appPath.startsWith('/api/oracle/public-key?');
+  const price = PRICE_PATH.test(routing.forwardedPath);
+  const snapshot = appPath.startsWith('/api/feeds/status?');
+  const health = appPath.startsWith('/api/runtime/health?');
+  if (!key && !price && !snapshot && !health) return response;
+  const declared = response.headers.get('x-morpheus-network');
+  const refuse = () => {
+    void response.body?.cancel().catch(() => {});
+    return json(
+      503,
+      {
+        error: snapshot ? 'feed_network_mismatch' : 'unverified_origin_read',
+        requested_network: network,
+      },
+      { 'cache-control': 'no-store' }
+    );
+  };
+  if (declared && declared !== network) return refuse();
+  if (response.status === 304) return declared === network ? response : refuse();
+  if (!response.ok) return response;
+  if (response.status !== 200) return refuse();
+  const body = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  if (!body || (body.network && body.network !== network)) return refuse();
+  if (snapshot) return body.network === network ? response : refuse();
+  if (health)
+    return body.network === network && body.ready === true && body.status === 'ok'
+      ? response
+      : refuse();
+  const contracts = runtimeCatalog.networks[network].contracts;
+  if (key) {
+    if (body.source?.network && body.source.network !== network) return refuse();
+    if (body.available === true) {
+      if (
+        body.source?.network !== network ||
+        body.source?.oracle_contract !== contracts.morpheusOracle ||
+        !trimString(body.public_key) ||
+        body.error ||
+        body.degraded
+      )
+        return refuse();
+      return response;
+    }
+    if (body.available !== false || body.public_key) return refuse();
+  } else {
+    if (body.contract && body.contract !== contracts.morpheusDatafeed) return refuse();
+    if (body.status === 'ok') {
+      if (
+        body.contract !== contracts.morpheusDatafeed ||
+        !Number.isFinite(body.price) ||
+        body.stale !== false ||
+        body.error ||
+        body.degraded
+      )
+        return refuse();
+      return response;
+    }
+    if (!['unavailable', 'stale'].includes(body.status) || body.price != null) return refuse();
+  }
+  const unavailable = new Response(response.body, response);
+  unavailable.headers.set('cache-control', 'no-store');
+  return unavailable;
+}
+
 async function enforceOriginNetwork(response, routing, appPath) {
+  if (routing.originBaseUrl === PUBLIC_WEB) {
+    return verifyPublicRead(response, routing, appPath);
+  }
   if (appPath.startsWith('/api/feeds/status?') && (response.ok || response.status === 304)) {
     // Current Web publishes the snapshot's network even on 304. During
     // rolling upgrades, read the network from older 200 responses once.
@@ -573,11 +665,7 @@ function buildOriginProbeRequest(request, routing, env, targetPath) {
     throw new Error(`unsupported runtime probe path: ${targetPath}`);
   }
 
-  const headers = new Headers(request.headers);
-  headers.delete('host');
-  if (!headers.has('authorization') && trimString(env.MORPHEUS_ORIGIN_TOKEN)) {
-    headers.set('authorization', 'Bearer ' + trimString(env.MORPHEUS_ORIGIN_TOKEN));
-  }
+  const headers = webHeaders(request, env, routing);
   headers.set('x-forwarded-proto', 'https');
   headers.set('x-edge-route', new URL(request.url).pathname);
   headers.set('x-morpheus-network', routing.network);
@@ -608,7 +696,13 @@ async function readOriginRuntimeProbe(request, routing, env, targetPath) {
 
     if (targetPath === '/health' && response.ok) {
       const actualNetwork = trimString(body?.network).toLowerCase();
-      if (actualNetwork !== routing.network) {
+      const unready =
+        routing.originBaseUrl === PUBLIC_WEB &&
+        (body?.ready !== true ||
+          body?.status !== 'ok' ||
+          (response.headers.has('x-morpheus-network') &&
+            response.headers.get('x-morpheus-network') !== routing.network));
+      if (actualNetwork !== routing.network || unready) {
         return {
           ok: false,
           status: 503,
@@ -617,7 +711,7 @@ async function readOriginRuntimeProbe(request, routing, env, targetPath) {
             ...(body && typeof body === 'object' && !Array.isArray(body) ? body : {}),
             status: 'degraded',
             ready: false,
-            error: 'runtime_network_mismatch',
+            error: unready ? 'runtime_not_ready' : 'runtime_network_mismatch',
             requested_network: routing.network,
             actual_network: actualNetwork || null,
           },
@@ -770,7 +864,13 @@ export default {
     const routing = resolveNetworkRoute(url, env);
     if (routing.refusal) return networkRefusalResponse(routing, url);
 
-    const publicRuntimeRoute = matchPublicRuntimeRoute(routing.forwardedPath);
+    // Older Web status responses omit their network. Use the same verified
+    // health and info pair as the public runtime-status endpoint.
+    const publicRuntimeRoute =
+      routing.originBaseUrl === PUBLIC_WEB &&
+      ['/v1/status', '/status'].includes(routing.forwardedPath)
+        ? 'runtime-status'
+        : matchPublicRuntimeRoute(routing.forwardedPath);
     if (publicRuntimeRoute === 'runtime-catalog') {
       return decorateGatewayResponse(
         Response.json(structuredClone(runtimeCatalog), {
@@ -935,6 +1035,13 @@ export default {
       );
     }
 
+    if (routing.originBaseUrl === PUBLIC_WEB && request.method !== 'GET') {
+      return decorateGatewayResponse(
+        json(405, { error: 'method_not_allowed' }, { allow: 'GET', 'cache-control': 'no-store' }),
+        routing,
+        routeKey
+      );
+    }
     const originRequest = buildOriginRequest(request, env, routing, appPath);
     const entry = publicCacheEntry(request, routing, appPath, originRequest);
     if (entry) {
