@@ -561,7 +561,39 @@ async function verifyPublicRead(response, routing, appPath) {
     .json()
     .catch(() => null);
   if (!body || (body.network && body.network !== network)) return refuse();
-  if (snapshot) return body.network === network ? response : refuse();
+  if (snapshot) {
+    if (body.network !== network) return refuse();
+    // Older Web snapshots correctly flag stale rows, but still copy the last
+    // recorded price into live.price. Keep history and freshness evidence.
+    let changed = false;
+    if (Array.isArray(body.configured)) {
+      for (const row of body.configured) {
+        const stale =
+          row?.stale === true || row?.status === 'stale' || row?.live?.error === 'stale';
+        if (stale && row.live?.price != null) {
+          row.live.price = null;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return response;
+    void response.body?.cancel().catch(() => {});
+    const headers = new Headers(response.headers);
+    for (const name of [
+      'content-length',
+      'content-encoding',
+      'content-md5',
+      'content-digest',
+      'repr-digest',
+      'digest',
+      'etag',
+      'last-modified',
+    ]) {
+      headers.delete(name);
+    }
+    headers.set('cache-control', 'no-store');
+    return Response.json(body, { headers });
+  }
   if (health)
     return body.network === network && body.ready === true && body.status === 'ok'
       ? response

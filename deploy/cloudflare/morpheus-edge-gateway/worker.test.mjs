@@ -1258,3 +1258,92 @@ test('hosted Web declines unready and contradictory health reports', async () =>
     assert.equal(r.headers.get('cache-control'), 'no-store');
   }
 });
+
+test('hosted status removes only stale live prices without changing chain history or fresh rows', async () => {
+  const body = {
+    network: 'mainnet',
+    status: 'degraded',
+    generated_at: '2026-12-15T16:44:46.975Z',
+    alerts: ['FEED STALE TWELVEDATA:NEO-USD'],
+    configured: [
+      {
+        pair: 'TWELVEDATA:NEO-USD',
+        stale: true,
+        fresh: false,
+        status: 'stale',
+        chain: { price_display: '1.507000', round_id: '1796013882', timestamp: '1796013882' },
+        live: { price: 1.507, price_display: '1.507000', error: 'stale' },
+      },
+      { status: 'fresh', fresh: true, stale: false, live: { price: 2.3 } },
+      { status: 'not_synced', live: { error: 'not_synced' } },
+      { status: 'stale', chain: { price_display: '4.200000' } },
+      { stale: true, live: { price: 8 } },
+      { status: 'stale', live: { price: 7 } },
+      { live: { error: 'stale', price: 6 } },
+    ],
+  };
+  let calls = 0;
+  global.fetch = async () => {
+    calls++;
+    return Response.json(body, {
+      headers: {
+        'cache-control': 'public, max-age=300',
+        'x-morpheus-network': 'mainnet',
+        'access-control-allow-origin': '*',
+        'content-length': '1234',
+        'content-encoding': 'gzip',
+        etag: '"old"',
+        'last-modified': 'Tue, 15 Dec 2026 16:44:46 GMT',
+        'content-digest': 'old',
+      },
+    });
+  };
+  const r = await readHosted('mainnet/feeds/status');
+  assert.equal(calls, 1);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-morpheus-network'), 'mainnet');
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  for (const name of [
+    'content-length',
+    'content-encoding',
+    'etag',
+    'last-modified',
+    'content-digest',
+  ]) {
+    assert.equal(r.headers.has(name), false);
+  }
+  for (const i of [0, 4, 5, 6]) body.configured[i].live.price = null;
+  assert.deepEqual(await r.json(), body);
+});
+
+test('hosted status preserves compact, current and already corrected payload bytes', async () => {
+  for (const row of [
+    { stale: true, chain: { price_display: '9.500000' } },
+    { stale: false, fresh: true, live: { price: 5 } },
+    { stale: true, live: { error: 'stale', price: null } },
+  ]) {
+    const raw = JSON.stringify({ network: 'testnet', configured: [row] }, null, 2);
+    global.fetch = async () => new Response(raw, { headers: { etag: '"unchanged"' } });
+    const r = await readHosted('testnet/feeds/status?view=details');
+    assert.equal(await r.text(), raw);
+    assert.equal(r.headers.get('etag'), '"unchanged"');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+});
+
+test('hosted status refuses the wrong network before normalizing stale rows', async () => {
+  global.fetch = async () =>
+    Response.json({
+      network: 'mainnet',
+      status: 'degraded',
+      configured: [{ stale: true, live: { price: 1234 } }],
+    });
+  const r = await readHosted('testnet/feeds/status');
+  assert.equal(r.status, 503);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await r.json(), {
+    error: 'feed_network_mismatch',
+    requested_network: 'testnet',
+  });
+});
