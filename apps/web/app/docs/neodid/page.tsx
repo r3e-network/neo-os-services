@@ -1,3 +1,4 @@
+import { ResolverScope } from '@/components/ui/ResolverScope';
 import { ArrowRight, Fingerprint } from 'lucide-react';
 import Link from 'next/link';
 import { CodeBlock } from '@/components/ui/CodeBlock';
@@ -183,15 +184,16 @@ export default function DocsNeoDidPage() {
         contract anchors, not to raw user claims.
       </p>
 
+      <ResolverScope showOrigin />
       <CodeBlock
         language="bash"
         title="Resolver"
-        code={`curl "https://oracle.meshmini.app/mainnet/neodid/resolve?did=${encodeURIComponent(DEFAULT_NEODID_SERVICE_DID)}"`}
+        code={`curl "$SERVICES_ORIGIN/api/neodid/resolve?did=${encodeURIComponent(DEFAULT_NEODID_SERVICE_DID)}"`}
       />
 
       <CodeBlock
         language="json"
-        title="GET /mainnet/neodid/resolve?did=did:morpheus:neo_n3:service:neodid"
+        title="GET /api/neodid/resolve?did=did:morpheus:neo_n3:service:neodid"
         code={`{
  "didResolutionMetadata": {
  "contentType": "application/ld+json;profile=\\"https://w3id.org/did-resolution\\""

@@ -22,8 +22,8 @@ use neo_os_chain_evm::{
 };
 use neo_os_chain_n3::custody::{CustodyClient, CustodyConnection};
 use neo_os_chain_n3::tx::{
-    build_sign_and_broadcast, confirm_fulfill_execution, resolve_signer, BroadcastOptions,
-    NonceSource, Waiter, DEFAULT_FULFILL_CONFIRM_TIMEOUT_MS,
+    build_sign_and_broadcast, confirm_fulfill_execution, resolve_signer, transaction_execution,
+    BroadcastOptions, NonceSource, Waiter, DEFAULT_FULFILL_CONFIRM_TIMEOUT_MS,
 };
 use neo_os_chain_n3::HttpTransport as N3HttpTransport;
 use neo_os_core::digest::{build_fulfillment_digest_bytes, FulfillmentOptions};
@@ -558,7 +558,7 @@ where
     })
 }
 
-fn settled_request<T: N3HttpTransport + EvmHttpTransport>(
+pub(crate) fn settled_request<T: N3HttpTransport + EvmHttpTransport>(
     config: &RelayerConfig,
     chain: &str,
     event: &JsValue,
@@ -611,8 +611,12 @@ fn settled_request<T: N3HttpTransport + EvmHttpTransport>(
             json!([{"type":"Integer","value":id}]),
         )
         .map_err(|e| e.to_string())?;
-    if result.get("state").and_then(Value::as_str) != Some("HALT") {
-        return Err("request state lookup did not HALT".into());
+    if result.get("state").and_then(Value::as_str) != Some("HALT")
+        || result
+            .get("exception")
+            .is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|text| text.trim().is_empty()))
+    {
+        return Err("request state lookup did not HALT cleanly".into());
     }
     let first = result
         .pointer("/stack/0")
@@ -622,7 +626,13 @@ fn settled_request<T: N3HttpTransport + EvmHttpTransport>(
     let fields = decoded.as_array().ok_or("request state is not an array")?;
     let fulfilled_index = if fields.len() >= 14 {
         10
-    } else if fields.len() >= 12 {
+    } else if fields.len() >= 12
+        && event
+            .as_object()
+            .is_some_and(|item| event_field(item, "appId").is_empty())
+    {
+        // Legacy tuples lack app/module fields. A truncated kernel tuple
+        // would put its *status* in the legacy timestamp slot.
         8
     } else {
         return Err("request state tuple truncated".into());
@@ -646,6 +656,14 @@ fn settled_request<T: N3HttpTransport + EvmHttpTransport>(
         .parse::<u64>()
         .map_err(|_| "invalid fulfilled timestamp")?
         > 0;
+    if fields.len() >= 14 {
+        // KernelRequest.Status (8) and FulfilledAt (10) change together.
+        // Succeeded and Failed both settle the request, including TTL expiry.
+        match (fields[8].as_str(), settled) {
+            (Some("0"), false) | (Some("1" | "2"), true) => {}
+            _ => return Err("request status and fulfillment timestamp disagree".into()),
+        }
+    }
     Ok(settled.then(||json!({"chain":chain,"contract":contract,"request_id":id,"fulfilled_at":fulfilled,"record":decoded})))
 }
 
@@ -691,7 +709,7 @@ pub fn observe_existing_transaction<T: N3HttpTransport + EvmHttpTransport>(
     transport: &T,
 ) -> Result<DeliveryReceipt, String> {
     let lane = object_at(&config.raw, chain)?;
-    let vm_state = if chain == "neox" {
+    let (vm_state, exception) = if chain == "neox" {
         let rpc = EvmRpcClient::new(
             required_string(lane, "rpcUrl", "NeoX RPC")?,
             string_array(lane.get("rpcUrls")),
@@ -702,8 +720,8 @@ pub fn observe_existing_transaction<T: N3HttpTransport + EvmHttpTransport>(
             .map_err(|e| e.to_string())?
             .ok_or("transaction still unconfirmed")?;
         match receipt.status {
-            1 => "HALT",
-            0 => "FAULT",
+            1 => ("HALT".to_string(), None),
+            0 => ("FAULT".to_string(), None),
             _ => return Err("unexpected EVM receipt status".into()),
         }
     } else if chain == "neo_n3" {
@@ -713,24 +731,17 @@ pub fn observe_existing_transaction<T: N3HttpTransport + EvmHttpTransport>(
             string_array(lane.get("rpcUrls")),
             !cfg!(test),
         )?;
-        let result = rpc.get_application_log(hash).map_err(|e| e.to_string())?;
-        match result
-            .pointer("/executions/0/vmstate")
-            .and_then(Value::as_str)
-        {
-            Some("HALT") => "HALT",
-            Some("FAULT") => "FAULT",
-            _ => return Err("transaction execution is not yet observable".into()),
-        }
+        let outcome = transaction_execution(&rpc, hash).map_err(|e| e.to_string())?;
+        (outcome.vm_state, outcome.exception)
     } else {
         return Err("unsupported reconciliation chain".into());
     };
     Ok(DeliveryReceipt {
         request_id: String::new(),
         tx_hash: hash.into(),
-        vm_state: vm_state.into(),
+        vm_state,
         target_chain: chain.into(),
-        exception: None,
+        exception,
         onchain_state: None,
     })
 }
@@ -885,36 +896,12 @@ pub(crate) fn resume_signed<T: N3HttpTransport + EvmHttpTransport>(
             string_array(lane.get("rpcUrls")),
             !cfg!(test),
         )?;
-        if let Ok(log) = rpc.get_application_log(hash) {
-            if let Some(execution) = log.pointer("/executions/0") {
-                if execution
-                    .get("vmstate")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty())
-                {
-                    if execution
-                        .get("vmstate")
-                        .and_then(Value::as_str)
-                        .is_some_and(|v| v.eq_ignore_ascii_case("FAULT"))
-                    {
-                        let mut failed = receipt();
-                        failed.vm_state = "FAULT".into();
-                        failed.exception = execution
-                            .get("exception")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        return Ok(failed);
-                    }
-                    neo_os_chain_n3::tx::assert_halt_execution(
-                        id,
-                        hash,
-                        execution,
-                        "fulfillRequest",
-                    )
-                    .map_err(|e| format!("terminal: {e}"))?;
-                    return Ok(receipt());
-                }
-            }
+        if let Ok(outcome) = transaction_execution(&rpc, hash) {
+            return Ok(DeliveryReceipt {
+                vm_state: outcome.vm_state,
+                exception: outcome.exception,
+                ..receipt()
+            });
         }
         if let Some(expiry) = signed.get("valid_until_block").and_then(Value::as_u64) {
             if rpc.get_block_count().map_err(|e| e.to_string())? as u64 > expiry {
@@ -1512,7 +1499,7 @@ mod tests {
         ));
         let observed = ScriptedTransport::new(vec![(
             200,
-            json!({"result":{"executions":[{"vmstate":"HALT"}]}}),
+            json!({"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}),
         )]);
         let receipt = deliver_event_journaled(
             &config(),
@@ -1607,7 +1594,7 @@ mod tests {
         ));
         let transport = ScriptedTransport::new(vec![(
             200,
-            json!({"result":{"executions":[{"vmstate":"HALT"}]}}),
+            json!({"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}),
         )]);
         let receipt = crate::feed_sync::deliver_feed_journaled(
             &config(),
@@ -1628,7 +1615,7 @@ mod tests {
         ));
         let transport = ScriptedTransport::new(vec![(
             200,
-            json!({"result":{"executions":[{"vmstate":"HALT"}]}}),
+            json!({"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}),
         )]);
         let receipt = crate::xcm_lane::relay_xcm_journaled(
             &config(),
@@ -1671,6 +1658,184 @@ mod tests {
         assert!(observe_expired_n3(&config, &signed, &ScriptedTransport::new(vec![])).is_err());
     }
 
+    fn n3_request_read(id: u64, status: u64, fulfilled_at: u64) -> Value {
+        let mut fields = vec![json!({"type":"Integer","value":"0"}); 15];
+        for (i, v) in [(0, id), (8, status), (10, fulfilled_at)] {
+            fields[i]["value"] = json!(v.to_string());
+        }
+        fields[11] = json!({"type":"Boolean","value":status == 1});
+        json!({"result":{"state":"HALT","stack":[{"type":"Struct","value":fields}]}})
+    }
+
+    #[test]
+    fn n3_reconciliation_needs_bound_state_even_after_already_fulfilled_text() {
+        use crate::fulfillment::{process_event_with, DeliveryRuntime};
+        use neo_os_core::state::{
+            build_event_key, create_empty_relayer_state, has_processed_event,
+        };
+        let mut truncated = n3_request_read(42, 1, 1700);
+        truncated["result"]["stack"][0]["value"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(12);
+        let mut contradictory = n3_request_read(42, 1, 1700);
+        contradictory["result"]["exception"] = json!("failed");
+        for (lookup, settled) in [
+            (n3_request_read(42, 0, 0), false),
+            (n3_request_read(43, 1, 1700), false),
+            (n3_request_read(42, 0, 1700), false),
+            (n3_request_read(42, 1, 0), false),
+            (n3_request_read(42, 3, 1700), false),
+            (contradictory, false),
+            (truncated, false),
+            (json!({"result":{"state":"FAULT"}}), false),
+            (
+                json!({"error":{"code":-100,"message":"already fulfilled"}}),
+                false,
+            ),
+            (n3_request_read(42, 1, 1700), true),
+            (n3_request_read(42, 2, 1700), true),
+        ] {
+            let transport = ScriptedTransport::new(vec![
+                (503, json!({"message":"request already fulfilled"})),
+                (200, lookup),
+            ]);
+            let mut state = create_empty_relayer_state();
+            let result = process_event_with(
+                &config(),
+                &mut state,
+                "neo_n3",
+                &event(),
+                5000.0,
+                &DeliveryRuntime {
+                    transport: &transport,
+                    nonce_source: &FixedNonce(9),
+                    waiter: &NoWait,
+                },
+            );
+            let calls = transport.calls.lock().unwrap();
+            eprintln!(
+                "claim settled={settled} returned={} calls={}",
+                result.status,
+                calls.len()
+            );
+            assert_eq!(
+                result.status,
+                if settled {
+                    "already_fulfilled"
+                } else {
+                    "delivery_retry_scheduled"
+                }
+            );
+            assert_eq!(
+                has_processed_event(&state, "neo_n3", &build_event_key(&event())),
+                settled
+            );
+            assert_eq!(calls.len(), 2);
+            assert!(calls[1].1.contains("getRequest"));
+        }
+    }
+
+    #[test]
+    fn n3_sponsor_rechecks_a_nonterminal_log_instead_of_confirming_it() {
+        use crate::sponsor::{SignedTx, SponsorSubmit, SubmitOutcome, VmReceipt};
+        use crate::sponsor_submit::ChainSubmit;
+        use neo_os_chain_n3::{rpc::NeoRpcClient, tx::CustodySigner};
+        let transport = ScriptedTransport::new(vec![
+            (200, json!({"result":true})),
+            (
+                200,
+                json!({"result":{"executions":[{"vmstate":"UNKNOWN"}]}}),
+            ),
+            (
+                200,
+                json!({"result":{"txid":"0XABC","executions":[{"vmstate":"FAULT","exception":"denied"}]}}),
+            ),
+        ]);
+        let rpc = NeoRpcClient::new(
+            &transport,
+            vec![
+                "https://stale.example".into(),
+                "https://current.example".into(),
+            ],
+            false,
+        )
+        .unwrap();
+        let submit = ChainSubmit {
+            custody: CustodyClient::new(
+                &transport,
+                CustodyConnection::new("https://custody.example".into(), "fixture".into(), None)
+                    .unwrap(),
+            ),
+            signer: CustodySigner {
+                key_id: String::new(),
+                public_key: String::new(),
+                script_hash: String::new(),
+                address: String::new(),
+            },
+            rpc,
+            confirm_attempts: 2,
+            confirm_wait_ms: 500,
+            wait: Box::new(|_| panic!("unnecessary wait")),
+        };
+        let tx = SignedTx {
+            tx_hash: "0xabc".into(),
+            raw_base64: "fixture".into(),
+        };
+        let outcome = submit.broadcast_and_confirm(&tx);
+        assert_eq!(
+            outcome,
+            SubmitOutcome::Confirmed(VmReceipt {
+                tx_hash: "0xabc".into(),
+                vm_state: "FAULT".into(),
+                exception: Some("denied".into()),
+            })
+        );
+        let calls = transport.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[0].1.contains("sendrawtransaction"));
+        assert!(calls[1..]
+            .iter()
+            .all(|(_, body)| body.contains("getapplicationlog")));
+    }
+
+    #[test]
+    fn n3_stale_primary_does_not_rebroadcast_a_confirmed_transaction() {
+        let mut config = config();
+        config.raw["neo_n3"]["rpcUrls"] =
+            json!(["https://stale.example", "https://current.example"]);
+        for (first, expected) in [
+            (json!({"executions":[]}), "HALT"),
+            (
+                json!({"executions":[{"vmstate":"HALT","exception":"failed"}]}),
+                "FAULT",
+            ),
+            (json!({"executions":[{"vmstate":"BREAK"}]}), "HALT"),
+        ] {
+            let second =
+                json!({"txid":"ABC","executions":[{"trigger":"Application","vmstate":expected}]});
+            let transport = ScriptedTransport::new(vec![
+                (200, json!({"result":first})),
+                (200, json!({"result":second})),
+            ]);
+            let journal = TestJournal(Mutex::new(json!({})));
+            let signed = json!({"chain":"neo_n3","request_id":"feed","tx_hash":"0xabc","raw":"original","valid_until_block":200});
+            let receipt = resume_signed(&config, "neo_n3", &transport, &journal, &signed);
+            let calls = transport.calls.lock().unwrap();
+            let methods = calls
+                .iter()
+                .map(|(_, body)| serde_json::from_str::<Value>(body).unwrap()["method"].clone())
+                .collect::<Vec<_>>();
+            eprintln!("resumed transaction RPCs={methods:?}");
+            assert_eq!(receipt.unwrap().vm_state, expected);
+            assert_eq!(
+                methods,
+                vec![json!("getapplicationlog"), json!("getapplicationlog")]
+            );
+            assert!(calls[1].0.contains("current.example"));
+        }
+    }
+
     #[test]
     fn settled_request_reconciles_from_bound_chain_state_without_compute_or_signing() {
         let vector: Value = serde_json::from_str(include_str!(
@@ -1695,6 +1860,7 @@ mod tests {
         assert_eq!(transport.calls.lock().unwrap().len(), 1);
         let mut fields = vec![json!({"type":"Integer","value":"0"}); 14];
         fields[0] = json!({"type":"Integer","value":"42"});
+        fields[8] = json!({"type":"Integer","value":"1"});
         fields[10] = json!({"type":"Integer","value":"1700000000000"});
         let transport = ScriptedTransport::new(vec![(
             200,
@@ -1750,11 +1916,18 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((url.to_string(), body.to_string()));
-            self.replies
+            let (status, mut reply) = self
+                .replies
                 .lock()
                 .unwrap()
                 .pop_front()
-                .ok_or_else(|| "unexpected HTTP call".to_string())
+                .ok_or_else(|| "unexpected HTTP call".to_string())?;
+            if reply.contains("$requested_txid") {
+                let request: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(request["method"], "getapplicationlog");
+                reply = reply.replace("$requested_txid", request["params"][0].as_str().unwrap());
+            }
+            Ok((status, reply))
         }
     }
 
@@ -2270,7 +2443,7 @@ mod tests {
             (200, json!({"jsonrpc":"2.0","id":1,"result":true})),
             (
                 200,
-                json!({"jsonrpc":"2.0","id":1,"result":{"executions":[{"vmstate":"HALT"}]}}),
+                json!({"jsonrpc":"2.0","id":1,"result":{"txid":"$requested_txid","executions":[{"vmstate":"HALT"}]}}),
             ),
         ]);
 

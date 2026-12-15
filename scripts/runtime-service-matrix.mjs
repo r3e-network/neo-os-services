@@ -1,7 +1,8 @@
+import { stableStringify } from '@r3e-network/neo-os-services-shared/utils';
 import { trimString } from './lib-strings.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, webcrypto } from 'node:crypto';
+import { createHash, randomBytes, webcrypto } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadDotEnv, parseDotEnv } from './lib-env.mjs';
 
@@ -164,6 +165,16 @@ export const RUNTIME_SERVICE_MATRIX = [
     capabilityFeature: 'feeds/price',
     path: '/feeds/price',
     payload: { symbol: 'NEO-USD', provider: 'twelvedata' },
+    requiredFields: [
+      'pair',
+      'provider',
+      'price',
+      'timestamp',
+      'signature',
+      'public_key',
+      'verification',
+      'attestation_hash',
+    ],
     description: 'Price feed query by body.',
   }),
   baseProbe({
@@ -172,6 +183,16 @@ export const RUNTIME_SERVICE_MATRIX = [
     capabilityFeature: 'feeds/price/:symbol',
     path: '/feeds/price/NEO-USD',
     payload: { provider: 'twelvedata' },
+    requiredFields: [
+      'pair',
+      'provider',
+      'price',
+      'timestamp',
+      'signature',
+      'public_key',
+      'verification',
+      'attestation_hash',
+    ],
     description: 'Price feed query by route parameter.',
   }),
   baseProbe({
@@ -344,6 +365,32 @@ export const RUNTIME_SERVICE_MATRIX = [
     requiredFields: ['result', 'verification'],
     computeFunction: 'hash.sha256',
     description: 'SHA-256 built-in compute.',
+  }),
+  baseProbe({
+    id: 'compute:jobs',
+    serviceClass: 'privacy_compute',
+    capabilityFeature: 'compute/jobs',
+    path: '/compute/jobs',
+    requiredFields: ['jobs', 'mode'],
+    description: 'Find the completed SHA-256 execution in this probe session.',
+  }),
+  baseProbe({
+    id: 'compute:jobs-id',
+    serviceClass: 'privacy_compute',
+    capabilityFeature: 'compute/jobs/:id',
+    path: '/compute/jobs/:id',
+    requiredFields: ['id', 'status'],
+    description: 'Match job status and timestamps against the observed execution.',
+  }),
+  baseProbe({
+    id: 'compute:jobs-unknown',
+    serviceClass: 'privacy_compute',
+    capabilityFeature: 'compute/jobs/:id',
+    path: '/compute/jobs/:id-missing',
+    expectedStatuses: [404],
+    requiredFields: ['id', 'status', 'error'],
+    expectation: 'fail_closed',
+    description: 'An unknown job must never be reported as completed.',
   }),
   baseProbe({
     id: 'compute:hash.keccak256',
@@ -602,22 +649,6 @@ export const RUNTIME_SERVICE_MATRIX = [
     description: 'Confidential encrypted compute payload.',
   }),
   baseProbe({
-    id: 'compute:jobs',
-    serviceClass: 'privacy_compute',
-    capabilityFeature: 'compute/jobs',
-    path: '/compute/jobs',
-    requiredFields: ['jobs', 'mode'],
-    description: 'Compute job list.',
-  }),
-  baseProbe({
-    id: 'compute:jobs-id',
-    serviceClass: 'privacy_compute',
-    capabilityFeature: 'compute/jobs/:id',
-    path: '/compute/jobs/runtime-matrix',
-    requiredFields: ['id', 'status'],
-    description: 'Compute job detail route.',
-  }),
-  baseProbe({
     id: 'neodid:providers',
     serviceClass: 'neodid',
     capabilityFeature: 'neodid/providers',
@@ -733,33 +764,20 @@ export const RUNTIME_SERVICE_MATRIX = [
     requiredFields: ['signature', 'public_key', 'payload_hash'],
     description: 'TEE-backed chain payload signing.',
   }),
-  baseProbe({
-    id: 'chain:relay-transaction',
-    serviceClass: 'chain_signing',
-    capabilityFeature: 'relay/transaction',
-    path: '/relay/transaction',
-    payload: {
-      target_chain: 'neo_n3',
-      raw_tx: '00',
-    },
-    expectedStatuses: [200, 400, 502],
-    expectation: 'fail_closed',
-    description: 'Relay transaction rejects malformed raw transaction without dead-routing.',
-  }),
-  baseProbe({
-    id: 'chain:txproxy-invoke',
-    serviceClass: 'chain_signing',
-    capabilityFeature: 'txproxy/invoke',
-    path: '/txproxy/invoke',
-    payload: {
-      target_chain: 'neo_n3',
-      contract_hash: hash160('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
-      method: 'symbol',
-    },
-    expectedStatuses: [400, 403, 502],
-    expectation: 'fail_closed',
-    description: 'Tx proxy invocation fail-closed probe.',
-  }),
+  // These paths belong to the historical Node worker. Check the measured
+  // deployment refuses both POSTs without transmitting credentials or intent.
+  ...['relay/transaction', 'txproxy/invoke'].map((feature) =>
+    baseProbe({
+      id: 'chain:' + feature.replace('/', '-'),
+      serviceClass: 'legacy_transaction_boundary',
+      capabilityFeature: null,
+      path: '/' + feature,
+      auth: false,
+      expectedStatuses: [404, 503],
+      expectation: 'fail_closed',
+      description: 'Require an explicit unsupported route response from the host or edge.',
+    })
+  ),
 ];
 
 function normalizeBaseUrl(value) {
@@ -942,16 +960,138 @@ function summarizeBody(body) {
   return summary;
 }
 
-async function runProbe(entry, context) {
+// Both live-price probes explicitly request a single TwelveData NEO quote.
+// Verify the commitment to the quoted values, not the presence of a hash alone.
+// The probe does not authenticate the custody key or verify a TEE measurement.
+function validatePriceProbe(body) {
+  if (
+    body.provider !== 'twelvedata' ||
+    body.provider_pair !== 'NEO-USD' ||
+    body.pair !== 'TWELVEDATA:NEO-USD' ||
+    body.feed_id !== 'twelvedata:NEO-USD' ||
+    !(
+      typeof body.price === 'string' &&
+      Number.isFinite(Number(body.price)) &&
+      Number(body.price) > 0
+    ) ||
+    !Number.isFinite(Date.parse(body.timestamp))
+  )
+    return 'invalid quote or unexpected provider';
+  const {
+    signature,
+    public_key,
+    output_hash,
+    attestation_hash,
+    tee_attestation,
+    verification,
+    ...quote
+  } = body;
+  const digest = createHash('sha256').update(stableStringify(quote)).digest('hex');
+  if (
+    typeof signature !== 'string' ||
+    !signature.trim() ||
+    typeof public_key !== 'string' ||
+    !public_key.trim() ||
+    !verification ||
+    verification.signature !== signature ||
+    verification.public_key !== public_key ||
+    stableStringify(tee_attestation ?? null) !==
+      stableStringify(verification.tee_attestation ?? null) ||
+    verification.output_hash !== digest ||
+    verification.attestation_hash !== digest ||
+    attestation_hash !== digest ||
+    (output_hash !== undefined && output_hash !== digest)
+  )
+    return 'inconsistent quote commitment';
+  return null;
+}
+
+function validateJobProbe(entry, job, body) {
+  const completed = (row) =>
+    row?.id === job.id &&
+    row.status === 'completed' &&
+    Number.isSafeInteger(row.started_at_ms) &&
+    row.started_at_ms > 0 &&
+    Number.isSafeInteger(row.finished_at_ms) &&
+    row.finished_at_ms >= row.started_at_ms;
+  if (entry.id === 'compute:hash.sha256') {
+    const digest = createHash('sha256').update(JSON.stringify(entry.payload.input)).digest('hex');
+    if (body?.result?.digest !== digest) return 'incorrect SHA-256 result';
+    job.executed = true;
+  } else if (entry.id === 'compute:jobs') {
+    if (
+      !job.executed ||
+      !Array.isArray(body?.jobs) ||
+      body.jobs.length !== 1 ||
+      !completed(body.jobs[0])
+    )
+      return 'job list does not match this execution';
+    job.row = body.jobs[0];
+  } else if (entry.id === 'compute:jobs-id') {
+    if (
+      !job.row ||
+      !completed(body) ||
+      body.result !== null ||
+      body.started_at_ms !== job.row.started_at_ms ||
+      body.finished_at_ms !== job.row.finished_at_ms
+    )
+      return 'job detail does not match its list entry';
+  } else if (body?.id !== job.id + '-missing' || body?.status !== 'not_found' || !body.error)
+    return 'unknown job must report not_found';
+  return null;
+}
+
+function validateLegacyRefusal(status, body, path, network) {
+  if (status === 404) {
+    // Single-network dispatch vs explicit network selection before dispatch.
+    if (body?.error === 'not found' && (body.path === path || body.path === '/' + network + path))
+      return null;
+    if (
+      body?.runtime === 'morpheus-enclave-server' &&
+      body.status === 'error' &&
+      body.error === 'unknown network route'
+    )
+      return null;
+  }
+  if (
+    status === 503 &&
+    body?.error === 'runtime_route_unavailable' &&
+    body.network === network &&
+    body.route === path
+  )
+    return null;
+  return 'expected a matching host or gateway route refusal';
+}
+
+export async function runProbe(entry, context) {
   const startedAt = Date.now();
-  const payload =
+  let payload =
     typeof entry.payload === 'function' ? await entry.payload(context) : entry.payload || {};
   const headers = { accept: 'application/json' };
+  let probePath = entry.path;
+  // Reuse an existing execution. The random capability belongs in the header
+  // only, never in the reported URL, body, or persisted matrix definition.
+  const tracked = entry.id === 'compute:hash.sha256' || entry.id.startsWith('compute:jobs');
+  if (tracked) {
+    context.job ??= {
+      id: 'matrix-' + randomBytes(16).toString('hex'),
+      scope: randomBytes(32).toString('hex'),
+    };
+    headers['x-morpheus-job-scope'] = context.job.scope;
+    headers['x-morpheus-network'] = context.network;
+    if (entry.id === 'compute:hash.sha256') payload = { ...payload, request_id: context.job.id };
+    probePath = entry.path.replace(':id', context.job.id);
+  }
   const init = {
     method: entry.method,
     headers,
     signal: AbortSignal.timeout(context.timeoutMs),
   };
+  const legacyBoundary = entry.serviceClass === 'legacy_transaction_boundary';
+  if (legacyBoundary) {
+    init.redirect = 'error';
+    headers['x-morpheus-network'] = context.network;
+  }
   if (entry.auth) headers.authorization = `Bearer ${context.authToken}`;
   if (entry.method !== 'GET') {
     headers['content-type'] = 'application/json';
@@ -962,7 +1102,7 @@ async function runProbe(entry, context) {
   let body = null;
   let error = null;
   try {
-    const response = await fetch(`${context.baseUrl}${entry.path}`, init);
+    const response = await fetch(`${context.baseUrl}${probePath}`, init);
     status = response.status;
     const text = await response.text();
     try {
@@ -979,7 +1119,19 @@ async function runProbe(entry, context) {
   const latencyOk = !maxLatencyMs || latencyMs <= maxLatencyMs;
   const expectedStatus = entry.expectedStatuses.includes(status);
   const missingFields =
-    status === 200 ? entry.requiredFields.filter((field) => !hasField(body, field)) : [];
+    status === 200 || (tracked && expectedStatus)
+      ? entry.requiredFields.filter((field) => !hasField(body, field))
+      : [];
+  if (tracked && expectedStatus && !missingFields.length)
+    error = validateJobProbe(entry, context.job, body);
+  if (
+    (entry.id === 'feeds:price' || entry.id === 'feeds:price-symbol') &&
+    expectedStatus &&
+    !missingFields.length
+  )
+    error = validatePriceProbe(body);
+  if (legacyBoundary && expectedStatus)
+    error = validateLegacyRefusal(status, body, probePath, context.network);
   const ok = !error && expectedStatus && missingFields.length === 0 && latencyOk;
   return {
     id: entry.id,
@@ -987,7 +1139,7 @@ async function runProbe(entry, context) {
     capabilityFeature: entry.capabilityFeature,
     expectation: entry.expectation,
     method: entry.method,
-    path: entry.path,
+    path: probePath,
     status,
     ok,
     latencyMs,

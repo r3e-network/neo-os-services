@@ -618,3 +618,36 @@ test('applyRequestGuards denies requests that carry an explicit policy rejection
     decision: 'deny',
   });
 });
+
+test('tracked compute cache hits stay in the same authenticated job namespace', async () => {
+  installUpstashMock();
+  process.env.UPSTASH_REDIS_REST_URL = 'https://mock-upstash.example.com';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'token';
+  process.env.MORPHEUS_UPSTASH_GUARDS_ENABLED = 'true';
+  const { applyRequestGuards, persistGuardResult } = await import('./request-guards.js');
+  const check = (scope, token = 'test', network = 'testnet') =>
+    applyRequestGuards({
+      path: '/compute/execute',
+      payload: { network, request_id: 'job-1', function: 'hash.sha256' },
+      request: new Request('http://local/compute/execute', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + token,
+          'x-morpheus-job-scope': scope,
+          'idempotency-key': 'same-id',
+        },
+      }),
+    });
+  const scope = 'a'.repeat(64);
+  const first = await check(scope);
+  assert.equal(first.ok, true);
+  await persistGuardResult(first, Response.json({ status: 'done' }));
+  assert.equal((await check(scope)).cached, true);
+  assert.equal((await check('b'.repeat(64))).ok, true);
+  assert.equal((await check(scope, 'test', 'mainnet')).ok, true);
+  assert.equal((await check(scope, 'another-token')).ok, true);
+  assert.equal(
+    Array.from(store.keys()).some((key) => key.includes(scope)),
+    false
+  );
+});

@@ -1,43 +1,35 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  DstackInfo,
-  LiveQuote,
-  NetworkConfig,
-  OnchainRecord,
-  OnchainStateBody,
-  ProviderSummary,
-} from '@/lib/dashboard-types';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { NetworkKey } from '@/lib/networks';
+import { cancelled, useVisibleRefresh } from '@/lib/use-visible-refresh';
+import type { DstackInfo, LiveQuote, OnchainStateBody } from '@/lib/dashboard-types';
 import { ErrorArt } from '@/components/illustrations';
-import { DEFAULT_PAIRS } from '@/lib/onchain-data';
-import { getFeedDescriptor } from '@/lib/feed-defaults';
+import {
+  dashboardFeeds,
+  monitorResumeWindow,
+  MONITOR_INTERVAL_MS,
+  type DashboardFeed,
+} from '@/lib/dashboard-feeds';
+import styles from './monitor.module.css';
 import { Card } from '@/components/ui/Card';
 import { SkeletonStats } from '@/components/ui/Skeleton';
-import { useToast } from '@/components/ui/Toast';
 import type { PublicRuntimeStatusSnapshot } from '@r3e-network/neo-os-services-shared/public-runtime';
 
 import { OverviewStats } from './OverviewStats';
-import { OverviewNetwork } from './OverviewNetwork';
 import { OverviewActivity } from './OverviewActivity';
 import { getDashboardNetworkConfig } from './networkSelection';
 
 interface AggregateDashboardBody {
-  onchainState: OnchainStateBody;
+  generated_at: string;
+  onchainState: OnchainStateBody & { partial?: boolean };
   runtimeStatus: PublicRuntimeStatusSnapshot;
   quotes: Record<string, LiveQuote>;
-  providers: ProviderSummary[];
-  networkConfig: NetworkConfig;
 }
 
-function getSelectedNetworkQuerySuffix() {
-  if (typeof window === 'undefined') return '';
-  const network = new URL(window.location.href).searchParams.get('network');
-  return network ? `&network=${encodeURIComponent(network)}` : '';
-}
-
-function getOverviewNetworkConfig(onchainState: OnchainStateBody | null | undefined) {
-  const networkConfig = getDashboardNetworkConfig(onchainState?.network);
+function getOverviewNetworkConfig(network: NetworkKey, onchainState: OnchainStateBody | null) {
+  // Link the selected deployment even during SSR, loading and failed reads.
+  const networkConfig = getDashboardNetworkConfig(network);
   return {
     ...networkConfig,
     oracleDomain: onchainState?.neo_n3?.oracle?.domain || networkConfig.oracleDomain,
@@ -46,125 +38,172 @@ function getOverviewNetworkConfig(onchainState: OnchainStateBody | null | undefi
   };
 }
 
+const noFeeds = new Map<string, DashboardFeed>();
+
+function snapshotAt(quotes: Record<string, LiveQuote>, generatedAt: string, now: number) {
+  return { quotes, generatedAt, ...dashboardFeeds(quotes, generatedAt, now) };
+}
+
 interface OverviewTabProps {
+  network: NetworkKey;
   setOutput: (value: string) => void;
 }
 
-export function OverviewTab({ setOutput }: OverviewTabProps) {
+export function OverviewTab({ network, setOutput }: OverviewTabProps) {
   const [onchainState, setOnchainState] = useState<OnchainStateBody | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<PublicRuntimeStatusSnapshot | null>(null);
-  const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({});
+  const [snapshot, setSnapshot] = useState<ReturnType<typeof snapshotAt> | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedPair, setSelectedPair] = useState<string>(DEFAULT_PAIRS[0]);
-  const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
-  const [liveQuoteLoading, setLiveQuoteLoading] = useState(false);
-  const { addToast } = useToast();
-  // Monotonic request id so only the latest loadState() invocation may setState,
-  // preventing out-of-order resolution from overlapping interval/manual fetches.
-  const loadStateRequestId = useRef(0);
+  const loadState = useCallback(
+    async (signal: AbortSignal) => {
+      setIsRefreshing(true);
+      try {
+        const response = await fetch('/api/onchain/aggregate?view=monitor&network=' + network, {
+          signal,
+        });
+        const body = (await response.json().catch(() => ({}))) as
+          | AggregateDashboardBody
+          | { error: unknown };
 
-  const loadState = useCallback(async () => {
-    const requestId = ++loadStateRequestId.current;
-    const isLatest = () => loadStateRequestId.current === requestId;
-    setIsRefreshing(true);
-    setLiveQuoteLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `/api/onchain/aggregate?limit=50${getSelectedNetworkQuerySuffix()}`
-      );
-      const body = (await response.json().catch(() => ({}))) as
-        | AggregateDashboardBody
-        | { error: unknown };
+        signal.throwIfAborted();
 
-      if (!isLatest()) return;
+        if (!body || typeof body !== 'object') throw new Error('Invalid dashboard response');
+        if (!response.ok || 'error' in body) {
+          const errorMessage =
+            'error' in body && body.error ? String(body.error) : `HTTP ${response.status}`;
+          throw new Error(errorMessage);
+        }
 
-      if (!response.ok || 'error' in body) {
-        const errorMessage =
-          'error' in body && body.error ? String(body.error) : `HTTP ${response.status}`;
-        throw new Error(errorMessage);
+        const chain = body.onchainState?.neo_n3;
+        const config = getDashboardNetworkConfig(network);
+        const oracle = chain?.oracle;
+        const feed = chain?.datafeed;
+        if (
+          body.onchainState?.network !== network ||
+          !chain ||
+          chain.error ||
+          (!oracle && !feed) ||
+          ((!oracle || !feed) && body.onchainState.partial !== true) ||
+          (oracle &&
+            (oracle.contract?.toLowerCase() !== config.oracleContract.toLowerCase() ||
+              !oracle.request_fee_display?.trim())) ||
+          (feed &&
+            (feed.contract?.toLowerCase() !== config.datafeedContract.toLowerCase() ||
+              !Number.isSafeInteger(feed.pair_count) ||
+              Number(feed.pair_count) < 0 ||
+              !body.quotes ||
+              typeof body.quotes !== 'object' ||
+              Array.isArray(body.quotes))) ||
+          !Number.isFinite(Date.parse(body.generated_at))
+        ) {
+          throw new Error('Unable to verify the selected network and on-chain records');
+        }
+        const runtime = body.runtimeStatus?.runtime;
+        const runtimeBody =
+          runtime?.status === 'operational' &&
+          (runtime.health?.network !== network ||
+            runtime.health?.ok !== true ||
+            runtime.health?.ready !== true)
+            ? null
+            : body.runtimeStatus;
+        setError(null);
+        setOnchainState(body.onchainState);
+        setRuntimeStatus(runtimeBody);
+        const now = Date.now();
+        const current = feed ? snapshotAt(body.quotes, body.generated_at, now) : null;
+        setSnapshot(current);
+
+        const stateBody = body.onchainState;
+        const recordCount = feed?.pair_count ?? 'Unavailable';
+        const requestFee = stateBody?.neo_n3?.oracle?.request_fee_display || 'Unavailable';
+        const networkConfig = getOverviewNetworkConfig(network, stateBody);
+        const appId = runtimeBody?.runtime?.info?.appId || 'unavailable';
+        const runtimeState = runtimeBody?.runtime?.status || 'unknown';
+        const executionPlane = runtimeBody?.catalog?.topology?.executionPlane || 'unknown';
+        const riskPlane = runtimeBody?.catalog?.topology?.riskPlane || 'unknown';
+        const triggerKinds = Array.isArray(runtimeBody?.catalog?.automation?.triggerKinds)
+          ? runtimeBody.catalog.automation.triggerKinds.join(', ')
+          : 'unknown';
+        setOutput(
+          [
+            oracle && feed
+              ? '>> Loaded Neo N3 on-chain state.'
+              : '>> Partial Neo N3 on-chain state.',
+            `>> Oracle fee: ${requestFee}`,
+            `>> Feed pairs tracked: ${recordCount}`,
+            `>> Runtime status: ${runtimeState}`,
+            `>> Runtime execution plane: ${executionPlane}`,
+            `>> Runtime risk plane: ${riskPlane}`,
+            `>> Automation triggers: ${triggerKinds}`,
+            `>> Enclave app id: ${appId}`,
+            `>> Oracle attestation: ${networkConfig.oracleAttestationExplorerUrl || 'unpublished'}`,
+            `>> Datafeed attestation: ${
+              networkConfig.datafeedAttestationExplorerUrl || 'unpublished'
+            }`,
+          ].join('\n')
+        );
+        if (
+          current &&
+          oracle &&
+          feed &&
+          body.onchainState.partial === false &&
+          runtimeBody?.runtime?.status === 'operational' &&
+          runtimeBody.runtime.health.state === 'ok'
+        ) {
+          return monitorResumeWindow(
+            current,
+            {
+              generatedAt: body.generated_at,
+              oracleAt: oracle.observed_at,
+              feedsAt: feed.observed_at,
+              runtimeAt: runtimeBody.checkedAt,
+            },
+            now
+          );
+        }
+      } catch (error) {
+        if (cancelled(signal)) return;
+        setOnchainState(null);
+        setRuntimeStatus(null);
+        setSnapshot(null);
+        const errorMsg = signal.aborted
+          ? 'Request timed out'
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        setError(errorMsg);
+        setOutput(`!! Failed to load on-chain state: ${errorMsg}`);
+      } finally {
+        if (!cancelled(signal)) {
+          setIsRefreshing(false);
+          setIsInitialLoading(false);
+        }
       }
+    },
+    [network, setOutput]
+  );
 
-      setOnchainState(body.onchainState);
-      setRuntimeStatus(body.runtimeStatus);
-      setQuotes(body.quotes || {});
-
-      const stateBody = body.onchainState;
-      const runtimeBody = body.runtimeStatus;
-      const recordCount = Number(stateBody?.neo_n3?.datafeed?.pair_count || 0);
-      const requestFee = stateBody?.neo_n3?.oracle?.request_fee_display || '0.01 GAS';
-      const networkConfig = getOverviewNetworkConfig(stateBody);
-      const appId = runtimeBody?.runtime?.info?.appId || 'unavailable';
-      const runtimeState = runtimeBody?.runtime?.status || 'unknown';
-      const executionPlane = runtimeBody?.catalog?.topology?.executionPlane || 'unknown';
-      const riskPlane = runtimeBody?.catalog?.topology?.riskPlane || 'unknown';
-      const triggerKinds = Array.isArray(runtimeBody?.catalog?.automation?.triggerKinds)
-        ? runtimeBody.catalog.automation.triggerKinds.join(', ')
-        : 'unknown';
-      setOutput(
-        [
-          '>> Loaded Neo N3 on-chain state.',
-          `>> Oracle fee: ${requestFee}`,
-          `>> Feed pairs tracked: ${recordCount}`,
-          `>> Runtime status: ${runtimeState}`,
-          `>> Runtime execution plane: ${executionPlane}`,
-          `>> Runtime risk plane: ${riskPlane}`,
-          `>> Automation triggers: ${triggerKinds}`,
-          `>> Enclave app id: ${appId}`,
-          `>> Oracle attestation: ${networkConfig.oracleAttestationExplorerUrl || 'unpublished'}`,
-          `>> Datafeed attestation: ${
-            networkConfig.datafeedAttestationExplorerUrl || 'unpublished'
-          }`,
-        ].join('\n')
+  const refresh = useVisibleRefresh(loadState, MONITOR_INTERVAL_MS, 15000);
+  // The quote map is stable while typing, focusing the window or refreshing.
+  // Reclassify only at an expiry boundary, including a backgrounded timer.
+  useEffect(() => {
+    if (!snapshot || !Number.isFinite(snapshot.nextCheck)) return;
+    const check = () => {
+      const now = Date.now();
+      if (now < snapshot.nextCheck) return;
+      setSnapshot((latest) =>
+        latest === snapshot ? snapshotAt(snapshot.quotes, snapshot.generatedAt, now) : latest
       );
-    } catch (error) {
-      if (!isLatest()) return;
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      setError(errorMsg);
-      setOutput(`!! Failed to load on-chain state: ${errorMsg}`);
-      addToast('error', `Failed to load on-chain state: ${errorMsg}`);
-    } finally {
-      if (isLatest()) {
-        setIsRefreshing(false);
-        setIsInitialLoading(false);
-        setLiveQuoteLoading(false);
-      }
-    }
-  }, [setOutput, addToast]);
-
-  useEffect(() => {
-    void loadState();
-    const timer = setInterval(() => {
-      void loadState();
-    }, 20000);
-    return () => clearInterval(timer);
-  }, [loadState]);
-
-  // Derive the live quote for the selected pair from the batched aggregate
-  // response; no extra per-pair fetch is needed.
-  useEffect(() => {
-    const normalized = selectedPair.trim().toUpperCase();
-    const matched = Object.entries(quotes).find(
-      ([key]) => key.trim().toUpperCase() === normalized
-    )?.[1];
-    setLiveQuote(matched || null);
-  }, [selectedPair, quotes]);
-
-  const recordsByPair = useMemo(() => {
-    const records = Array.isArray(onchainState?.neo_n3?.datafeed?.records)
-      ? onchainState.neo_n3.datafeed.records
-      : [];
-    return new Map<string, OnchainRecord>(
-      records.map((record: OnchainRecord) => [
-        String(record.pair || '')
-          .trim()
-          .toUpperCase(),
-        record,
-      ])
-    );
-  }, [onchainState]);
+    };
+    const timer = setTimeout(check, Math.max(0, snapshot.nextCheck - Date.now()));
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [snapshot]);
 
   const oracleState = onchainState?.neo_n3?.oracle || null;
   const dstack: DstackInfo | null = runtimeStatus?.runtime?.info
@@ -174,28 +213,24 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
         client_kind: runtimeStatus.runtime.info.clientKind ?? undefined,
       }
     : null;
-  const configuredSyncedCount = DEFAULT_PAIRS.filter((pair) => recordsByPair.has(pair)).length;
-  const selectedRecord = recordsByPair.get(selectedPair) || null;
-  const selectedDescriptor = getFeedDescriptor(selectedPair);
-  const networkConfig = useMemo(() => getOverviewNetworkConfig(onchainState), [onchainState]);
-  const livePrice = liveQuote?.price ? Number(liveQuote.price) : null;
-  const onchainPrice = selectedRecord?.price_display ? Number(selectedRecord.price_display) : null;
-  const liveDeltaPct =
-    livePrice !== null &&
-    Number.isFinite(livePrice) &&
-    onchainPrice !== null &&
-    Number.isFinite(onchainPrice) &&
-    onchainPrice > 0
-      ? ((livePrice - onchainPrice) / onchainPrice) * 100
-      : null;
-
+  const feedAvailable = Boolean(onchainState?.neo_n3?.datafeed);
+  const partial = !oracleState || !feedAvailable;
+  const feeds = snapshot?.feeds ?? noFeeds;
+  const freshCount = snapshot?.freshCount ?? 0;
+  const configuredSyncedCount = feeds.size;
+  const networkConfig = useMemo(
+    () => getOverviewNetworkConfig(network, onchainState),
+    [network, onchainState]
+  );
   return (
-    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
+    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-end',
+          flexWrap: 'wrap',
+          gap: '1rem',
           borderBottom: '1px solid var(--border-dim)',
           paddingBottom: '1rem',
         }}
@@ -203,7 +238,8 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
         <div>
           <h2
             style={{
-              fontSize: '2rem',
+              fontSize: 'clamp(1.5rem, 6vw, 2rem)',
+              lineHeight: 1.2,
               fontWeight: 900,
               letterSpacing: 0,
               marginBottom: '0.5rem',
@@ -212,10 +248,10 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
             Network Monitor
           </h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-            Live Neo N3 registry state, synchronized pricefeeds, and TEE deployment metadata.
+            Oracle fee, on-chain prices and runtime status.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.5rem' }}>
           {isInitialLoading ? (
             <div
               className="badge-outline"
@@ -227,9 +263,12 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
             <>
               <div
                 className="badge-outline"
-                style={{ color: 'var(--neo-green)', borderColor: 'var(--neo-green)' }}
+                style={{
+                  color: error ? '#ab233a' : partial ? '#895000' : '#05684a',
+                  borderColor: 'currentColor',
+                }}
               >
-                Neo N3: Live
+                Neo N3: {error ? 'Unavailable' : partial ? 'Partial' : 'Live'}
               </div>
               <div className="badge-outline" style={{ color: 'var(--text-muted)' }}>
                 Runtime: {runtimeStatus?.runtime?.status || 'unknown'}
@@ -239,19 +278,37 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
         </div>
       </div>
 
+      {!isInitialLoading && !error && partial && (
+        <div
+          role="status"
+          style={{
+            color: '#865100',
+            background: '#fff5dc',
+            padding: '12px 16px',
+            borderRadius: 12,
+          }}
+        >
+          <strong>{oracleState ? 'Feed data unavailable' : 'Oracle fee unavailable'}</strong>
+          <span>
+            {' '}
+            ·{' '}
+            {oracleState
+              ? 'The Oracle fee is still available.'
+              : 'Feed records are still available.'}
+          </span>
+        </div>
+      )}
       {isInitialLoading ? (
         <SkeletonStats />
       ) : error ? (
-        <Card variant="error" style={{ padding: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        <Card variant="error" padding="none">
+          <div className={styles.failure} role="alert">
             <span style={{ flexShrink: 0, lineHeight: 0 }}>
               <ErrorArt size={72} title="Failed to load network data" />
             </span>
             <div>
-              <div style={{ fontWeight: 800, marginBottom: '4px' }}>
-                Failed to load network data
-              </div>
-              <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{error}</div>
+              <strong>Failed to load network data</strong>
+              <p>{error}</p>
             </div>
           </div>
         </Card>
@@ -259,6 +316,9 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
         <OverviewStats
           oracleState={oracleState}
           dstack={dstack}
+          freshCount={freshCount}
+          feedAvailable={feedAvailable}
+          feedObservedAt={onchainState?.neo_n3?.datafeed?.observed_at}
           configuredSyncedCount={configuredSyncedCount}
           oracleDomain={networkConfig.oracleDomain}
           datafeedDomain={networkConfig.datafeedDomain}
@@ -267,23 +327,14 @@ export function OverviewTab({ setOutput }: OverviewTabProps) {
         />
       )}
 
-      <OverviewNetwork
-        selectedPair={selectedPair}
-        selectedRecord={selectedRecord}
-        selectedDescriptor={selectedDescriptor}
-        liveQuote={liveQuote}
-        liveQuoteLoading={liveQuoteLoading}
-        liveDeltaPct={liveDeltaPct}
-      />
-
       <OverviewActivity
         isInitialLoading={isInitialLoading}
         isRefreshing={isRefreshing}
-        selectedPair={selectedPair}
-        setSelectedPair={setSelectedPair}
-        recordsByPair={recordsByPair}
-        onRefresh={() => void loadState()}
-        networkKey={networkConfig.networkKey}
+        feedAvailable={feedAvailable}
+        retry={!!error || partial}
+        feeds={feeds}
+        onRefresh={refresh}
+        networkKey={network}
         datafeedContract={networkConfig.datafeedContract}
         datafeedDomain={networkConfig.datafeedDomain}
       />

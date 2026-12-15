@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type RelayerRun = {
   id: string;
@@ -28,21 +28,51 @@ type RelayerJob = {
   next_retry_at?: string | null;
 };
 
-async function callJSON(path: string, adminApiKey: string, method = 'GET', body?: unknown) {
-  const headers = new Headers();
-  if (adminApiKey) headers.set('x-admin-api-key', adminApiKey);
-  if (body !== undefined) headers.set('content-type', 'application/json');
-  const response = await fetch(path, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await response.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { raw: text, status: response.status };
+const STORAGE_KEY = 'morpheus.relayerAdminApiKey';
+
+async function callJSON(path: string, adminApiKey: string, options: RequestInit = {}) {
+  const headers = new Headers({ 'x-admin-api-key': adminApiKey });
+  if (options.body !== undefined) headers.set('content-type', 'application/json');
+  const response = await fetch(path, { ...options, headers, cache: 'no-store' });
+  const body = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body) || (!response.ok && !body.error)) {
+    return { error: `Unexpected relayer response (HTTP ${response.status}).` };
   }
+  return body;
+}
+
+const emptyHints = {
+  snapshot: 'Snapshot not loaded.',
+  jobs: 'Jobs not loaded.',
+  queue: 'Queue not loaded.',
+};
+
+export async function readRelayerState(adminApiKey: string, signal: AbortSignal) {
+  const key = adminApiKey.trim();
+  if (!key) return;
+  signal.throwIfAborted();
+  const read = (path: string) =>
+    callJSON(path, key, { signal }).catch(() => ({ error: 'Connection failed.' }));
+  const [metrics, jobs, letters] = await Promise.all([
+    read('/api/relayer/metrics?limit=1'),
+    read('/api/relayer/jobs?limit=10'),
+    read('/api/relayer/dead-letters?limit=10'),
+  ]);
+  // Some fetch implementations still deliver the response after a disconnect.
+  signal.throwIfAborted();
+  const hints = {
+    snapshot: metrics.error || !('latest' in metrics) ? 'Snapshot unavailable.' : '',
+    jobs: jobs.error || !Array.isArray(jobs.jobs) ? 'Jobs unavailable.' : '',
+    queue: letters.error || !Array.isArray(letters.dead_letters) ? 'Queue unavailable.' : '',
+  };
+  const error = metrics.error || jobs.error || letters.error;
+  return {
+    latestRun: hints.snapshot ? null : metrics.latest,
+    recentJobs: hints.jobs ? [] : jobs.jobs,
+    deadLetters: hints.queue ? [] : letters.dead_letters,
+    hints,
+    message: error ? String(error) : '',
+  };
 }
 
 export function RelayerOpsPanel() {
@@ -56,25 +86,56 @@ export function RelayerOpsPanel() {
   const hasAdminKey = adminApiKey.trim().length > 0;
   const hasSelectedEventKey = selectedEventKey.trim().length > 0;
 
+  const pendingRead = useRef<AbortController | null>(null);
+  const generation = useRef(0);
+  const [hints, setHints] = useState(emptyHints);
+
+  const invalidate = useCallback(() => {
+    generation.current++;
+    pendingRead.current?.abort();
+    pendingRead.current = null;
+  }, []);
+
+  function changeKey(key: string) {
+    invalidate();
+    setAdminApiKey(key);
+    setLatestRun(null);
+    setRecentJobs([]);
+    setDeadLetters([]);
+    setSelectedEventKey('');
+    setMessage('');
+    setHints(emptyHints);
+    setIsLoading(false);
+    try {
+      if (key.trim()) window.sessionStorage.setItem(STORAGE_KEY, key.trim());
+      else window.sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Storage can be disabled. The panel still works for this tab.
+    }
+  }
+
   const refresh = useCallback(async (currentKey: string) => {
+    const key = currentKey.trim();
+    if (!key) return;
+    pendingRead.current?.abort();
+    const current = new AbortController();
+    pendingRead.current = current;
     setIsLoading(true);
     try {
-      const [metricsBody, jobsBody, deadLettersBody] = await Promise.all([
-        callJSON('/api/relayer/metrics?limit=5', currentKey),
-        callJSON('/api/relayer/jobs?limit=10', currentKey),
-        callJSON('/api/relayer/dead-letters?limit=10', currentKey),
-      ]);
-
-      setLatestRun(metricsBody.latest || null);
-      setRecentJobs(Array.isArray(jobsBody.jobs) ? jobsBody.jobs : []);
-      setDeadLetters(
-        Array.isArray(deadLettersBody.dead_letters) ? deadLettersBody.dead_letters : []
-      );
-
-      const error = metricsBody.error || jobsBody.error || deadLettersBody.error;
-      if (error) setMessage(JSON.stringify({ error }, null, 2));
+      const state = await readRelayerState(key, current.signal);
+      if (!state || current.signal.aborted) return;
+      setLatestRun(state.latestRun);
+      setRecentJobs(state.recentJobs);
+      setDeadLetters(state.deadLetters);
+      setHints(state.hints);
+      if (state.message) setMessage(state.message);
+    } catch {
+      if (!current.signal.aborted) setMessage('Relayer refresh failed.');
     } finally {
-      setIsLoading(false);
+      if (pendingRead.current === current) {
+        pendingRead.current = null;
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -96,31 +157,41 @@ export function RelayerOpsPanel() {
       );
       return;
     }
-    const body = await callJSON(path, adminApiKey.trim(), 'POST', {
-      event_key: normalizedEventKey,
-    });
-    setMessage(JSON.stringify(body, null, 2));
-    if (!body.error) {
-      setSelectedEventKey(normalizedEventKey);
-      await refresh(adminApiKey);
+    // Do not cancel a submitted operator action. Its later response must
+    // never trigger a refresh with credentials that have since changed.
+    const owner = generation.current;
+    try {
+      const body = await callJSON(path, adminApiKey.trim(), {
+        method: 'POST',
+        body: JSON.stringify({ event_key: normalizedEventKey }),
+      });
+      if (owner !== generation.current) return;
+      setMessage(JSON.stringify(body, null, 2));
+      if (!body.error) {
+        setSelectedEventKey(normalizedEventKey);
+        await refresh(adminApiKey);
+      }
+    } catch {
+      if (owner === generation.current) setMessage('Action status unknown. Sync before retrying.');
     }
   }
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const savedKey = window.sessionStorage.getItem('morpheus.relayerAdminApiKey') || '';
-    setAdminApiKey(savedKey);
-    refresh(savedKey).catch(() => undefined);
-  }, [refresh]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (adminApiKey) {
-      window.sessionStorage.setItem('morpheus.relayerAdminApiKey', adminApiKey);
-    } else {
-      window.sessionStorage.removeItem('morpheus.relayerAdminApiKey');
+    let savedKey = '';
+    try {
+      savedKey = window.sessionStorage.getItem(STORAGE_KEY)?.trim() || '';
+    } catch {
+      // No saved key is available.
     }
-  }, [adminApiKey]);
+    if (savedKey) {
+      setAdminApiKey(savedKey);
+      const owner = generation.current;
+      queueMicrotask(() => {
+        if (generation.current === owner) void refresh(savedKey);
+      });
+    }
+    return invalidate;
+  }, [refresh, invalidate]);
 
   return (
     <div className="card">
@@ -140,7 +211,7 @@ export function RelayerOpsPanel() {
               className="neo-input"
               type="password"
               value={adminApiKey}
-              onChange={(event) => setAdminApiKey(event.target.value)}
+              onChange={(event) => changeKey(event.target.value)}
               placeholder="••••••••••••••••"
               aria-describedby="relayer-admin-key-help"
             />
@@ -149,18 +220,17 @@ export function RelayerOpsPanel() {
               className="text-xs text-dim"
               style={{ marginTop: '0.5rem' }}
             >
-              Required for retry, replay, and dead-letter operations.
+              Required to view jobs, retry or replay. Stored for this tab.
             </p>
           </div>
           <div className="form-group" style={{ justifyContent: 'flex-end', display: 'flex' }}>
             <button
               className="btn btn-primary btn-sm"
-              disabled={isLoading}
-              onClick={() =>
-                refresh(adminApiKey).catch((error) =>
-                  setMessage(JSON.stringify({ error: String(error) }, null, 2))
-                )
-              }
+              disabled={!hasAdminKey || isLoading}
+              onClick={() => {
+                setMessage('');
+                void refresh(adminApiKey);
+              }}
             >
               {isLoading ? 'Refreshing...' : 'Sync Relayer State'}
             </button>
@@ -173,7 +243,9 @@ export function RelayerOpsPanel() {
             <div className="terminal-panel" style={{ height: '100%', margin: 0 }}>
               <div className="terminal-body" style={{ maxHeight: '300px' }}>
                 <pre className="terminal-pre" style={{ fontSize: '0.75rem' }}>
-                  {latestRun ? JSON.stringify(latestRun, null, 2) : 'No run snapshot yet.'}
+                  {latestRun
+                    ? JSON.stringify(latestRun, null, 2)
+                    : hints.snapshot || 'No run snapshot yet.'}
                 </pre>
               </div>
             </div>
@@ -190,7 +262,9 @@ export function RelayerOpsPanel() {
                 overflowY: 'auto',
               }}
             >
-              {recentJobs.length === 0 && <p className="text-xs text-dim">No recent jobs found.</p>}
+              {recentJobs.length === 0 && (
+                <p className="text-xs text-dim">{hints.jobs || 'No recent jobs found.'}</p>
+              )}
               {recentJobs.map((job) => (
                 <div
                   key={job.id}
@@ -249,7 +323,9 @@ export function RelayerOpsPanel() {
                 overflowY: 'auto',
               }}
             >
-              {deadLetters.length === 0 && <p className="text-xs text-dim">Queue is empty.</p>}
+              {deadLetters.length === 0 && (
+                <p className="text-xs text-dim">{hints.queue || 'Queue is empty.'}</p>
+              )}
               {deadLetters.map((job) => (
                 <div
                   key={job.id}
@@ -307,7 +383,9 @@ export function RelayerOpsPanel() {
             <div className="terminal-title">Relayer Command Output</div>
           </div>
           <div className="terminal-body">
-            <pre className="terminal-pre">{message || 'Awaiting action...'}</pre>
+            <pre className="terminal-pre" role="status">
+              {message || 'Awaiting action...'}
+            </pre>
           </div>
         </div>
 

@@ -15,16 +15,17 @@ after validating the canonical checkout and refuses to overwrite existing data.
 
 `neo-os-did` owns the NeoDID registry (`protocol-did-registry`) and the complete C04/C16 protocol/runtime surface.
 `neo-os-services` runs the NeoDID consumer files — the worker ticket lane, the `did:morpheus` resolver and its
-test, the seven `/api/neodid/*` handlers, and the Rust protocol and enclave-host modules — as byte-identical
-copies of `neo-os-did` sources placed at their consumer paths, so they import this repository's own platform
-modules and every security primitive exists once. `vendor/neo-os-did.pin.json` records the `neo-os-did` commit
-and each copy's source, destination and SHA-256. `vendor/neo-os-did/` holds only NeoDID data read as data: the
-DID method text and the registry NEF and manifest. `npm run check:neodid-vendor` fails on drift, on a pin that
+test, the seven `/api/neodid/*` handlers, and the Rust protocol and enclave-host modules — at their consumer
+paths so they import this repository's own platform modules. `vendor/neo-os-did.pin.json` records the
+`neo-os-did` commit and each source, destination and upstream SHA-256. All files are byte-identical
+except for the [Services runtime read adjustment](docs/NEODID_DID_METHOD.md#services-resolver-maintenance)
+to the Web resolver. The gate also verifies the patch and effective file digests and replays both directions.
+`vendor/neo-os-did/` contains the DID method text, registry NEF and manifest. `npm run check:neodid-vendor` fails on drift, on a pin that
 drops one of the known consumer or data destinations, on an undeclared file under `vendor/neo-os-did/`, on a
 pinned copy of a module this repository owns, and, with a sibling `neo-os-did` checkout, on a checkout that is not
 at the pinned commit. CI has no `neo-os-did` checkout (the repository is private), so the sibling rules run only
-where one is present locally. A change to a pinned file is made in
-`neo-os-did` and arrives by moving the pin; enclave builds remain offline and reproducible. Eligibility is an
+where one is present locally. Protocol changes are made in `neo-os-did` and arrive by moving the pin.
+Enclave builds remain offline and reproducible. Eligibility is an
 independent proof that the operation-policy layer composes with AA authorization; the registry never grants
 authorization, and an indexer never grants eligibility.
 

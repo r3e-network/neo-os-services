@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fetchOnchainState = vi.fn();
+const fetchOnchainSnapshot = vi.fn();
 const buildRuntimeStatusSnapshotForNetwork = vi.fn();
 
-vi.mock('@/lib/onchain-state', () => ({ fetchOnchainState }));
+vi.mock('@/lib/onchain-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/onchain-state')>()),
+  fetchOnchainSnapshot,
+}));
 vi.mock('@/lib/runtime-status', () => ({ buildRuntimeStatusSnapshotForNetwork }));
 vi.mock('@/components/dashboard/networkSelection', () => ({
   getDashboardNetworkConfig: vi.fn((networkOverride?: string | null) => ({
@@ -24,7 +27,7 @@ vi.mock('@/components/dashboard/networkSelection', () => ({
 describe('onchain aggregate route', () => {
   beforeEach(() => {
     vi.resetModules();
-    fetchOnchainState.mockReset();
+    fetchOnchainSnapshot.mockReset();
     buildRuntimeStatusSnapshotForNetwork.mockReset();
     vi.stubEnv('MORPHEUS_NETWORK', 'testnet');
     // NEXT_PUBLIC_MORPHEUS_NETWORK outranks MORPHEUS_NETWORK in lib/networks,
@@ -38,7 +41,7 @@ describe('onchain aggregate route', () => {
   });
 
   it('returns all expected top-level keys with defaults applied', async () => {
-    fetchOnchainState.mockResolvedValue({
+    fetchOnchainSnapshot.mockResolvedValue({
       network: 'testnet',
       generated_at: '2026-06-11T00:00:00.000Z',
       neo_n3: {
@@ -75,11 +78,11 @@ describe('onchain aggregate route', () => {
       'binance-spot',
       'coinbase-spot',
     ]);
-    expect(fetchOnchainState).toHaveBeenCalledWith(50, undefined);
+    expect(fetchOnchainSnapshot).toHaveBeenCalledWith(undefined, expect.any(AbortSignal));
   });
 
   it('validates and applies custom network, pairs and limit query params', async () => {
-    fetchOnchainState.mockResolvedValue({
+    fetchOnchainSnapshot.mockResolvedValue({
       network: 'mainnet',
       generated_at: '2026-06-11T00:00:00.000Z',
       neo_n3: {
@@ -104,7 +107,7 @@ describe('onchain aggregate route', () => {
     expect(body.networkConfig.networkKey).toBe('mainnet');
     expect(body.quotes).toHaveProperty('TWELVEDATA:NEO-USD');
     expect(body.quotes).toHaveProperty('TWELVEDATA:BTC-USD');
-    expect(fetchOnchainState).toHaveBeenCalledWith(10, 'mainnet');
+    expect(fetchOnchainSnapshot).toHaveBeenCalledWith('mainnet', expect.any(AbortSignal));
   });
 
   it('returns 400 for an invalid network query param', async () => {
@@ -116,7 +119,7 @@ describe('onchain aggregate route', () => {
     expect(response.status).toBe(400);
     const body = await response.json();
     expect(body.error).toContain('unknown network');
-    expect(fetchOnchainState).not.toHaveBeenCalled();
+    expect(fetchOnchainSnapshot).not.toHaveBeenCalled();
   });
 
   it('returns 400 for an out-of-range limit', async () => {
@@ -130,7 +133,7 @@ describe('onchain aggregate route', () => {
   });
 
   it('returns JSON error without stack traces on internal failure', async () => {
-    fetchOnchainState.mockRejectedValue(new Error('boom'));
+    fetchOnchainSnapshot.mockRejectedValue(new Error('boom'));
 
     const { GET } = await import('../app/api/onchain/aggregate/route');
     const response = await GET(new Request('https://example.test/api/onchain/aggregate'));
@@ -140,5 +143,39 @@ describe('onchain aggregate route', () => {
     expect(body.error).toBe('Failed to aggregate dashboard data');
     expect(body.stack).toBeUndefined();
     expect(body.message).toBeUndefined();
+  });
+
+  it('does not serve a stale record as a current quote', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    fetchOnchainSnapshot.mockResolvedValue({
+      network: 'testnet',
+      neo_n3: {
+        datafeed: {
+          records: [
+            {
+              pair: 'TWELVEDATA:NEO-USD',
+              timestamp: String(now - 90000),
+              price_display: '42.000000',
+            },
+            {
+              pair: 'TWELVEDATA:BTC-USD',
+              timestamp: String(now - 12),
+              price_display: '12000.000000',
+            },
+          ],
+        },
+      },
+    });
+    const { GET } = await import('../app/api/onchain/aggregate/route');
+    const response = await GET(
+      new Request('https://example.test/api/onchain/aggregate?pairs=NEO-USD,BTC-USD')
+    );
+    const { quotes } = await response.json();
+    expect(quotes['TWELVEDATA:NEO-USD']).toMatchObject({
+      status: 'stale',
+      price: null,
+      price_display: '42.000000',
+    });
+    expect(quotes['TWELVEDATA:BTC-USD']).toMatchObject({ status: 'ok', price: 12000 });
   });
 });

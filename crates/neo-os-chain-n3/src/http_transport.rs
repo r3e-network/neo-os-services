@@ -39,9 +39,21 @@ impl Default for ReqwestHttpTransport {
 
 impl HttpTransport for ReqwestHttpTransport {
     fn post(&self, url: &str, body: &str) -> Result<(u16, String), String> {
+        self.post_with_timeout(url, body, self.timeout_ms)
+    }
+
+    fn post_with_timeout(
+        &self,
+        url: &str,
+        body: &str,
+        timeout_ms: u64,
+    ) -> Result<(u16, String), String> {
         let response = self
             .client
             .post(url)
+            .timeout(std::time::Duration::from_millis(
+                timeout_ms.min(self.timeout_ms),
+            ))
             .header("content-type", "application/json")
             .body(body.to_string())
             .send()
@@ -61,6 +73,28 @@ impl HttpTransport for ReqwestHttpTransport {
         let status = response.status().as_u16();
         let text = response.text().map_err(|error| error.to_string())?;
         Ok((status, text))
+    }
+
+    fn get_counted_page(&self, url: &str) -> Result<(u16, String, Option<String>), String> {
+        let response = self
+            .client
+            .get(url)
+            .header("accept", "application/json")
+            .header("prefer", "count=exact")
+            .send()
+            .map_err(|err| err.to_string())?;
+        let status = response.status().as_u16();
+        let range = response
+            .headers()
+            .get("content-range")
+            .map(|v| v.to_str().map(str::to_owned))
+            .transpose()
+            .map_err(|_| "invalid n3index content-range")?;
+        Ok((
+            status,
+            response.text().map_err(|err| err.to_string())?,
+            range,
+        ))
     }
 
     fn post_with_bearer(

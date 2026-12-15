@@ -23,60 +23,53 @@ function normalizeFixedHex(value: unknown, hexLength: number) {
   return normalized.length === hexLength && /^[0-9a-f]+$/.test(normalized) ? normalized : '';
 }
 
-function hasSignedHashEvidence(input: Record<string, unknown>, targetHash: string) {
-  const outputHash = normalizeHex(input.output_hash);
-  const attestationHash = normalizeHex(input.attestation_hash);
+function matchingHash(input: Record<string, unknown>, targets: ReadonlySet<string>) {
+  const hash = normalizeHex(input.output_hash);
+  if (!hash || !targets.has(hash) || normalizeHex(input.attestation_hash) !== hash) return '';
   const signature = normalizeFixedHex(input.signature, 128);
   const publicKey = normalizeFixedHex(input.public_key, 66);
-
-  return (
-    outputHash === targetHash &&
-    attestationHash === targetHash &&
-    Boolean(signature) &&
-    /^(02|03)/.test(publicKey)
-  );
+  return signature && /^(02|03)/.test(publicKey) ? hash : '';
 }
 
-type EnvelopeMatch = {
-  envelope: Record<string, unknown>;
-  priority: 1 | 2;
-};
-
-function findSignedEnvelope(
+// All requested hashes use the same depth-first search and per-row budget.
+// Keep the first direct match unless a preferred verification wrapper appears.
+export function extractEnvelopesByAttestationHashes(
   input: unknown,
-  targetHash: string,
-  depth: number,
-  budget: { remaining: number }
-): EnvelopeMatch | null {
-  budget.remaining -= 1;
-  if (budget.remaining < 0 || depth > 12) return null;
+  targets: ReadonlySet<string>,
+  depth = 0,
+  budget = { remaining: 5000 }
+) {
+  const matches = new Map<string, Record<string, unknown>>();
+  const preferred = new Set<string>();
 
-  if (Array.isArray(input)) {
-    let best: EnvelopeMatch | null = null;
-    for (const entry of input) {
-      const found = findSignedEnvelope(entry, targetHash, depth + 1, budget);
-      if (found?.priority === 2) return found;
-      if (!best && found) best = found;
+  function visit(value: unknown, level: number) {
+    if (--budget.remaining < 0 || level > 12) return;
+    let children: unknown[];
+    if (Array.isArray(value)) {
+      children = value;
+    } else if (isPlainObject(value)) {
+      const hash = isPlainObject(value.verification)
+        ? matchingHash(value.verification, targets)
+        : '';
+      if (hash && !preferred.has(hash)) {
+        preferred.add(hash);
+        matches.set(hash, value);
+        if (preferred.size === targets.size) return;
+      }
+      const direct = matchingHash(value, targets);
+      if (direct && !matches.has(direct)) matches.set(direct, value);
+      children = Object.values(value);
+    } else {
+      return;
     }
-    return best;
+    for (const child of children) {
+      if (budget.remaining <= 0 || preferred.size === targets.size) break;
+      visit(child, level + 1);
+    }
   }
 
-  if (!isPlainObject(input)) return null;
-
-  const verification = isPlainObject(input.verification) ? input.verification : null;
-  if (verification && hasSignedHashEvidence(verification, targetHash)) {
-    return { envelope: input, priority: 2 };
-  }
-
-  let best: EnvelopeMatch | null = hasSignedHashEvidence(input, targetHash)
-    ? { envelope: input, priority: 1 }
-    : null;
-  for (const value of Object.values(input)) {
-    const found = findSignedEnvelope(value, targetHash, depth + 1, budget);
-    if (found?.priority === 2) return found;
-    if (!best && found) best = found;
-  }
-  return best;
+  if (targets.size) visit(input, depth);
+  return matches;
 }
 
 export function extractEnvelopeByAttestationHash(
@@ -85,9 +78,11 @@ export function extractEnvelopeByAttestationHash(
   depth = 0,
   budget = { remaining: 5000 }
 ): Record<string, unknown> | null {
-  const normalizedTarget = normalizeHex(targetHash);
-  if (!normalizedTarget) return null;
-  return findSignedEnvelope(input, normalizedTarget, depth, budget)?.envelope || null;
+  const hash = normalizeHex(targetHash);
+  if (!hash) return null;
+  return (
+    extractEnvelopesByAttestationHashes(input, new Set([hash]), depth, budget).get(hash) ?? null
+  );
 }
 
 export function buildVerifierInput(envelope: Record<string, unknown>, fallbackHash: string) {

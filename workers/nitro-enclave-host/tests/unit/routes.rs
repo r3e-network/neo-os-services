@@ -14,6 +14,25 @@ fn classify_post(path: &str) -> Target {
 }
 
 #[test]
+fn oracle_heartbeat_classifies_only_supported_methods_and_one_network_prefix() {
+    for method in ["GET", "POST"] {
+        for path in [
+            "/oracle/heartbeat",
+            "/mainnet/oracle/heartbeat",
+            "/testnet/oracle/heartbeat",
+        ] {
+            let target = classify(method, path);
+            assert_eq!(target, Target::OracleHeartbeat);
+            assert_eq!(target.canonical_path(), Some("/oracle/heartbeat"));
+        }
+        assert_eq!(classify(method, "/a/b/oracle/heartbeat"), Target::NotFound);
+    }
+    for method in ["PUT", "DELETE", "PATCH"] {
+        assert_eq!(classify(method, "/oracle/heartbeat"), Target::NotFound);
+    }
+}
+
+#[test]
 fn the_exact_routes_classify() {
     assert_eq!(classify_get("/health"), Target::Health);
     assert_eq!(classify_get("/attestation"), Target::Attestation);
@@ -220,4 +239,57 @@ fn the_catalog_routes_do_not_shadow_each_other() {
     assert_eq!(classify_get("/neodid/providers/extra"), Target::NotFound);
     assert_eq!(classify_get("/x/providers"), Target::Providers);
     assert_eq!(classify_get("/x/neodid/providers"), Target::NeoDidProviders);
+}
+
+#[test]
+fn job_routes_require_an_exact_single_id() {
+    for method in ["GET", "POST"] {
+        assert_eq!(classify(method, "/compute/jobs"), Target::ComputeJobs);
+        for path in [
+            "/testnet/compute/jobs/abc-1",
+            "/compute/jobs/build:1.2_3",
+            "/mainnet/compute/jobs/A",
+        ] {
+            assert_eq!(classify(method, path), Target::ComputeJob);
+        }
+        for path in [
+            "/compute/jobs/",
+            "/foo/compute/jobs/id",
+            "/compute/jobs/a/b",
+            "/compute/jobs/%2f",
+            "/compute/jobs/:id",
+        ] {
+            assert_eq!(classify(method, path), Target::NotFound);
+        }
+    }
+    assert_eq!(classify("PUT", "/compute/jobs/job-1"), Target::NotFound);
+    assert_eq!(
+        classify("GET", &format!("/compute/jobs/{}", "a".repeat(97))),
+        Target::NotFound
+    );
+}
+
+#[test]
+fn price_routes_accept_only_a_single_canonical_symbol_segment() {
+    for method in ["GET", "POST"] {
+        assert_eq!(classify(method, "/testnet/feeds/price"), Target::FeedsPrice);
+        for path in [
+            "/feeds/price/GAS",
+            "/mainnet/feeds/price/NEO-USD",
+            "/testnet/feeds/price/BINANCE-SPOT:NEO-USD",
+        ] {
+            assert_eq!(classify(method, path), Target::FeedsPriceSymbol);
+        }
+        for path in [
+            "/other/feeds/price/GAS",
+            "/feeds/price/",
+            "/feeds/price/a/b",
+            "/feeds/price/:symbol",
+            "/feeds/price/x:a:b",
+            "/feeds/price/x%2Fy",
+        ] {
+            assert_eq!(classify(method, path), Target::NotFound);
+        }
+    }
+    assert_eq!(classify("PUT", "/feeds/price/NEO-USD"), Target::NotFound);
 }

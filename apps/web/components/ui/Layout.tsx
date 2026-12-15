@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Boxes, Github, Menu, X, Wifi, WifiOff } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { getBrowserNetworkKey, getSelectedNetworkKey } from '@/lib/networks';
+import { getSelectedNetworkKey } from '@/lib/networks';
+import { NetworkObserver } from './NetworkView';
 import { NetworkSelector } from './NetworkSelector';
 
 type NavItem = {
@@ -43,6 +44,10 @@ export function Layout({
   navbarRight,
 }: LayoutProps) {
   const pathname = usePathname();
+  // The feeds route is nested under docs. Only mark the most specific link.
+  const activeHref = mainNavItems
+    .filter((item) => pathname === item.href || pathname.startsWith(item.href + '/'))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [networkStatus, setNetworkStatus] = useState<'online' | 'offline'>('online');
   const [selectedNetworkKey, setSelectedNetworkKey] = useState(getSelectedNetworkKey);
@@ -59,17 +64,12 @@ export function Layout({
     };
   }, []);
 
-  useEffect(() => {
-    const syncSelectedNetwork = () => setSelectedNetworkKey(getBrowserNetworkKey());
-    syncSelectedNetwork();
-    window.addEventListener('popstate', syncSelectedNetwork);
-    return () => window.removeEventListener('popstate', syncSelectedNetwork);
-  }, [pathname]);
-
+  // Shared navigation appears on every page. Load other routes only on navigation.
   const networkHref = (href: string) => withNetworkQuery(href, selectedNetworkKey);
 
   return (
     <div className="min-h-screen flex flex-col relative">
+      <NetworkObserver onChange={setSelectedNetworkKey} />
       {/* WCAG 2.4.1 bypass block: visually hidden until keyboard focus, then
           revealed as the first tab stop so keyboard users skip the nav. */}
       <a
@@ -102,6 +102,7 @@ export function Layout({
       {showNav && (
         <nav className="navbar" aria-label="Main navigation">
           <Link
+            prefetch={false}
             href={networkHref('/')}
             style={{
               display: 'flex',
@@ -132,7 +133,7 @@ export function Layout({
                   letterSpacing: 0,
                 }}
               >
-                MORPHEUS
+                NEOOS
               </span>
               <span
                 style={{
@@ -150,11 +151,13 @@ export function Layout({
           {/* Desktop Navigation */}
           <div className="nav-links" style={{ display: 'flex' }}>
             {mainNavItems.map((item) => {
-              const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+              const isActive = activeHref === item.href;
               return (
                 <Link
+                  prefetch={false}
                   key={item.href}
                   href={networkHref(item.href)}
+                  aria-current={isActive ? 'page' : undefined}
                   className="nav-link"
                   style={{
                     color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -195,7 +198,7 @@ export function Layout({
             >
               <Github size={14} /> GitHub
             </a>
-            <NetworkSelector />
+            <NetworkSelector selectedKey={selectedNetworkKey} />
             {navbarRight && navbarRight}
           </div>
 
@@ -217,8 +220,13 @@ export function Layout({
       {showNav && mobileMenuOpen && (
         <div className="mobile-nav">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <NetworkSelector
+              selectedKey={selectedNetworkKey}
+              onSelect={() => setMobileMenuOpen(false)}
+            />
             {mainNavItems.map((item) => (
               <Link
+                prefetch={false}
                 key={item.href}
                 href={networkHref(item.href)}
                 className="nav-link"
@@ -226,7 +234,7 @@ export function Layout({
                 style={{
                   padding: '0.75rem 1rem',
                   borderRadius: 'var(--ns-radius-sm)',
-                  background: pathname === item.href ? 'var(--neo-green-dim)' : 'transparent',
+                  background: activeHref === item.href ? 'var(--neo-green-dim)' : 'transparent',
                 }}
               >
                 {item.label}
@@ -314,6 +322,7 @@ export function Layout({
                   </span>
                   {mainNavItems.map((item) => (
                     <Link
+                      prefetch={false}
                       key={item.href}
                       href={networkHref(item.href)}
                       className="nav-link"
@@ -337,6 +346,7 @@ export function Layout({
                     Resources
                   </span>
                   <Link
+                    prefetch={false}
                     href={networkHref('/docs/api-reference')}
                     className="nav-link"
                     style={{ fontSize: '0.8rem' }}
@@ -344,6 +354,7 @@ export function Layout({
                     API Reference
                   </Link>
                   <Link
+                    prefetch={false}
                     href={networkHref('/docs/networks')}
                     className="nav-link"
                     style={{ fontSize: '0.8rem' }}
@@ -351,6 +362,7 @@ export function Layout({
                     Networks
                   </Link>
                   <Link
+                    prefetch={false}
                     href={networkHref('/verifier')}
                     className="nav-link"
                     style={{ fontSize: '0.8rem' }}

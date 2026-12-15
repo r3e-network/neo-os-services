@@ -12,8 +12,24 @@ Cloudflare Worker gateway for the public Morpheus execution surface.
   - `/health`
   - `/providers`
   - `/feeds/catalog`
-  - `/feeds/price/*`
+  - `/feeds/price/*` and the equivalent `/prices/*`
   - `/oracle/public-key`
+
+## Freshness and network selection
+
+Use `/mainnet/feeds/status?view=details` or `/testnet/feeds/status?view=details`
+for the price list. A path prefix takes precedence over a network query
+parameter. Without a prefix the deployment selects the network. The Web
+snapshot carries its network in `x-morpheus-network`, including on a 304.
+The gateway refuses a mismatched snapshot with HTTP 503.
+
+For example, `/mainnet/prices/TWELVEDATA%3ANEO-USD` and
+`/mainnet/feeds/price/TWELVEDATA:NEO-USD` share a cached representation.
+The key includes the network, symbol and effective origin query. A quote
+can be cached for at most 15 seconds and public key metadata for at most
+30 seconds. The origin may shorten either deadline. The remaining lifetime
+counts down on every hit. Unavailable, stale, private and uncacheable
+responses are never stored. Conditional requests reach the origin directly.
 
 ## Required bindings / vars
 

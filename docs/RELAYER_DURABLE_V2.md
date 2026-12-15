@@ -114,7 +114,26 @@ the private service-role runtime and are not exposed to anonymous clients.
 The observer makes one confirmation request per scheduled visit. It never
 recomputes merely because confirmation is slow. A successful result from
 `getRequest` can reconcile an already-settled request without inventing a
-transaction hash; the journal records bound request-state evidence instead.
+transaction hash. The journal stores the bound request-state evidence. In
+the in-memory worker, an upstream “already fulfilled” error also requires
+a matching on-chain record before the retry queue can consume the event.
+For N3 kernel records, both Succeeded (1) and Failed (2) settle the request
+when FulfilledAt is positive. Pending (0) requires a zero timestamp.
+A settled request may contain a failed application result.
+
+N3 callbacks, feed deliveries, reconciliation, and sponsorship use the same
+transaction receipt check. A transaction log needs one execution with a
+concrete HALT or FAULT. When present, the transaction ID must match and the
+trigger must be Application. A HALT with an exception is inconsistent.
+Incomplete results allow another configured RPC endpoint to answer before a
+poll sleeps. A valid FAULT ends the observation immediately. The confirmation
+deadline prevents starting another endpoint after the budget expires. An
+in-flight call still uses the transport timeout.
+
+Fee simulation requires a clean HALT with a numeric gas cost. Missing or
+out-of-range costs can fail over before a new witness is requested.
+Simulation FAULTs stop the operation. The existing padding, headroom, feed
+re-simulation and attempt limits are unchanged.
 
 For N3 expiry, configure two independent archive nodes in
 `MORPHEUS_N3_RECONCILIATION_ARCHIVE_RPC_URLS`. A fresh attempt is authorized only

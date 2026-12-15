@@ -1,0 +1,80 @@
+--- a/apps/web/lib/neodid-did.ts
++++ b/apps/web/lib/neodid-did.ts
+@@ -119,7 +119,7 @@
+     compose_hash: runtimeText(runtime?.compose_hash),
+     verification_public_key: runtimeText(runtime?.verification_public_key),
+     verifier_curve: runtimeText(runtime?.verifier_curve) ?? 'secp256r1',
+-    web3auth: runtimeRecord(runtime?.web3auth),
++    web3auth: structuredClone(runtimeRecord(runtime?.web3auth)),
+   };
+ }
+
+@@ -193,25 +193,48 @@
+   };
+ }
+
++// Only the deployment's runtime metadata is shared. DID, origin and response
++// format are applied per caller and no snapshot survives a completed read.
++const pendingRuntime = new Map<string, Promise<NeoDidRuntimeSnapshot | null>>();
++
+ async function fetchNeoDidRuntimeSnapshot(): Promise<NeoDidRuntimeSnapshot | null> {
+   const runtimeUrl = appConfig.publicNitroApiUrls[0] || appConfig.nitroApiUrl;
+   if (!runtimeUrl) return null;
++  const key = appConfig.selectedNetworkKey + ':' + runtimeUrl;
++  const pending = pendingRuntime.get(key);
++  if (pending) return pending;
++  const read = readRuntimeSnapshot(runtimeUrl).finally(() => pendingRuntime.delete(key));
++  pendingRuntime.set(key, read);
++  return read;
++}
++
++async function readRuntimeSnapshot(runtimeUrl: string): Promise<NeoDidRuntimeSnapshot | null> {
+   const headers = new Headers({ accept: 'application/json' });
+   if (appConfig.nitroToken) {
+     headers.set('authorization', `Bearer ${appConfig.nitroToken}`);
+     headers.set('x-nitro-token', appConfig.nitroToken);
+   }
+
++  const controller = new AbortController();
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const deadline = new Promise<null>((resolve) => {
++    timer = setTimeout(() => resolve(null), 8_000);
++  });
++
+   try {
+-    const response = await fetch(`${runtimeUrl.replace(/\/$/, '')}/neodid/runtime`, {
++    const read = fetch(`${runtimeUrl.replace(/\/$/, '')}/neodid/runtime`, {
+       method: 'GET',
+       headers,
+       cache: 'no-store',
+-    });
+-    if (!response.ok) return null;
+-    return await response.json();
++      signal: controller.signal,
++    }).then((response) => (response.ok ? response.json() : null));
++    // Bound both headers and body, including transports that ignore abort.
++    return await Promise.race([read, deadline]);
+   } catch {
+     return null;
++  } finally {
++    clearTimeout(timer);
++    controller.abort();
+   }
+ }
+
+@@ -495,11 +518,14 @@
+     );
+   }
+
+-  const runtime = await fetchNeoDidRuntimeSnapshot();
+   const origin = normalizeOrigin(options.origin);
+   const wantsDocument = prefersDidDocument(options.accept, options.format);
+   const contentType = wantsDocument ? DID_DOCUMENT_CONTENT_TYPE : DID_RESOLUTION_CONTENT_TYPE;
+
++  // Vault documents contain static namespace and resolver information. Only
++  // the full resolution envelope needs the deployment version.
++  const runtime =
++    wantsDocument && parsed.kind === 'vault' ? null : await fetchNeoDidRuntimeSnapshot();
+   let didDocument: Record<string, unknown>;
+   if (parsed.kind === 'service') {
+     // Derive once, at the guard. An unusable key refuses the whole resolution:

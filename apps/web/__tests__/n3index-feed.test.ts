@@ -1,25 +1,25 @@
 import { describe, expect, it } from 'vitest';
-
 import { buildN3IndexFeedNotificationUrl } from '../lib/n3index-feed';
+import { networkRegistry } from '../lib/networks';
 
-// Guards the n3index query shape used by app/api/attestation/lookup/route.ts:
-// the broad event_name-only filter is intentional — the contract_hash+event
-// combination is a slow query path on n3index.
 describe('on-chain feed event lookup', () => {
-  it('avoids the slow n3index contract_hash plus event_name query shape', () => {
-    const url = buildN3IndexFeedNotificationUrl('mainnet', '0xfeed', 100);
-
-    expect(url).toContain('network=eq.mainnet');
-    expect(url).toContain('event_name=eq.FeedUpdated');
-    expect(url).not.toContain('contract_hash=eq.');
+  it.each(['mainnet', 'testnet'] as const)('filters %s before taking the window', (network) => {
+    const hash = networkRegistry[network].neo_n3.contracts.morpheus_datafeed;
+    const url = new URL(buildN3IndexFeedNotificationUrl(network, hash, 200));
+    expect(url.pathname).toBe('/rest/v1/contract_notifications');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      network: 'eq.' + network,
+      contract_hash: 'eq.' + hash,
+      event_name: 'eq.FeedUpdated',
+      order: 'block_index.desc',
+      limit: '200',
+      select: 'network,contract_hash,event_name,txid,block_index,vm_state,state_json',
+    });
   });
 
-  it('supports the higher attestation lookup limit with the same broad n3index query shape', () => {
-    const url = buildN3IndexFeedNotificationUrl('mainnet', '0xfeed', 200);
-
-    expect(url).toContain('network=eq.mainnet');
-    expect(url).toContain('event_name=eq.FeedUpdated');
-    expect(url).toContain('limit=200');
-    expect(url).not.toContain('contract_hash=eq.');
+  it('rejects an unconfigured or invalid feed instead of querying all contracts', () => {
+    for (const invalid of ['', '0xfeed']) {
+      expect(() => buildN3IndexFeedNotificationUrl('mainnet', invalid)).toThrow();
+    }
   });
 });

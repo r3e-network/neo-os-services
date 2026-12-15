@@ -1,0 +1,200 @@
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1rem;
+  color: var(--text-muted);
+  font: 750 0.74rem var(--font-mono);
+  text-transform: uppercase;
+}
+.reference {
+  container-type: inline-size;
+  padding: clamp(0.85rem, 2vw, 1.5rem);
+  background: white;
+  border: 1px solid var(--border-dim);
+  border-radius: var(--ns-radius-md);
+  box-shadow: 0 8px 32px rgb(36 30 82 / 4%);
+  overflow-wrap: anywhere;
+}
+.controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.controls label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.controls label > span,
+.detail > div,
+.examples,
+.deployment,
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.controls label span[role] {
+  font: 500 0.8rem var(--font-mono);
+  color: var(--text-secondary);
+}
+.controls input,
+.controls select {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  border: 1px solid #cdcde0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: 500;
+  font-size: 1rem;
+  color: var(--text-primary);
+  background: white;
+}
+.controls select {
+  font: 600 1rem var(--font-mono);
+}
+.detail,
+.empty {
+  margin-top: 1rem;
+  background: #f5f4ff;
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  color: #47436b;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.detail > div {
+  margin-bottom: 3px;
+  font-size: 1.12rem;
+}
+.detail > div span {
+  color: #483896;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.detail dl,
+.detail dl div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+.detail dl {
+  margin: 10px 0 0;
+}
+.detail dl div {
+  gap: 6px;
+}
+.detail dt {
+  font-size: 0.82rem;
+}
+.detail dd {
+  margin: 0;
+  font: 650 0.82rem var(--font-mono);
+  color: #242346;
+}
+.detail small {
+  display: block;
+  border-top: 1px solid #dddbf2;
+  margin-top: 10px;
+  padding-top: 9px;
+  font-size: 0.84rem;
+}
+.deployment {
+  margin-top: 12px;
+  gap: 3px 8px;
+  font-size: 0.9rem;
+}
+.deployment > code,
+.deployment > span {
+  width: 100%;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.deployment > code {
+  color: var(--text-primary);
+  user-select: all;
+  line-height: 1.5;
+}
+.deployment button,
+.empty button,
+.examples button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: transparent;
+  color: #4835aa;
+  cursor: pointer;
+  font-size: 0.83rem;
+  font-family: inherit;
+  font-weight: 650;
+  border: none;
+  border-radius: 10px;
+}
+.deployment button:hover,
+.empty button,
+.examples button:hover {
+  background: #efedff;
+}
+.examples {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-dim);
+}
+.examples > div {
+  display: flex;
+  gap: 2px;
+  background: #f5f5fb;
+  border-radius: 10px;
+}
+.examples button[aria-pressed='true'] {
+  background: #5140ae;
+  color: white;
+}
+.reference [data-code-block] {
+  margin: 12px 0 0;
+}
+@container (max-width: 570px) {
+  .controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 370px) {
+  .deployment > code {
+    font-size: 0.8rem;
+  }
+  .deployment button {
+    padding: 4px 6px;
+  }
+  .detail {
+    padding: 12px;
+  }
+  .detail dl {
+    gap: 3px 12px;
+  }
+  .examples > div {
+    width: 100%;
+  }
+  .examples button {
+    flex: 1;
+  }
+}
+
+/* Keep both halves of a wrapped Hash160 readable and selectable as one value. */
+@container (max-width: 326px) {
+  .deployment > code {
+    margin-right: auto;
+    max-width: 22ch;
+    font-size: 0.9rem;
+  }
+}

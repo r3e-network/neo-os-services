@@ -8,6 +8,7 @@ import {
   upstashSetJson,
 } from './upstash.js';
 import { resolveRouteName } from '../capabilities.js';
+import { trackingKey } from '../compute/jobs.js';
 import { evaluatePolicyDecision } from './policy-engine.js';
 
 function firstTruthy(...values) {
@@ -364,11 +365,17 @@ export async function applyRequestGuards({ request, path, payload }) {
     }
   }
 
-  const idempotencyKey = deriveIdempotencyKey(routeName, payload, request);
+  let idempotencyKey = deriveIdempotencyKey(routeName, payload, request);
   if (!idempotencyKey) {
     return { ok: true, routeName };
   }
 
+  // Cached results bypass execution. Never allow a different tracked session
+  // to receive another session's old response instead of starting its own job.
+  if (routeName === 'compute_execute') {
+    const scope = trackingKey(request, payload);
+    if (scope) idempotencyKey = JSON.stringify([scope, payload.request_id, idempotencyKey]);
+  }
   const responseCacheKey = buildResponseCacheKey(routeName, idempotencyKey, payload);
   const cached = await upstashGetJson(responseCacheKey);
   if (cached?.status && cached.body !== undefined) {

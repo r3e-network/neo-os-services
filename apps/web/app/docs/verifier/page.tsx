@@ -1,12 +1,14 @@
 import { Check, CheckCircle, Shield } from 'lucide-react';
 import Link from 'next/link';
-import { networkRegistry } from '@/lib/networks';
+import {
+  getNetworkPageConfig,
+  type NetworkPageProps,
+} from '@/components/dashboard/networkSelection';
 
-export default function DocsVerifier() {
-  const oracleAttestationExplorer =
-    networkRegistry.mainnet.nitro?.oracle_attestation_explorer_url || '';
-  const datafeedAttestationExplorer =
-    networkRegistry.mainnet.nitro?.datafeed_attestation_explorer_url || '';
+export default async function DocsVerifier(props: NetworkPageProps) {
+  const network = await getNetworkPageConfig(props);
+  const oracleAttestationExplorer = network.oracleAttestationExplorerUrl || '';
+  const datafeedAttestationExplorer = network.datafeedAttestationExplorerUrl || '';
 
   return (
     <div className="fade-in">
@@ -250,7 +252,7 @@ export default function DocsVerifier() {
           can paste any worker response to validate its hardware proof instantly.
         </p>
         <Link
-          href="/verifier"
+          href={`/verifier?network=${network.networkKey}`}
           className="btn btn-secondary btn-sm"
           style={{ textDecoration: 'none' }}
         >

@@ -359,6 +359,7 @@ fn build_app(base: EnvOverlay, transport: Box<dyn CustodyTransport>) -> Arc<AppS
         price: price_plane_impl,
         oracle_io: Box::new(ProductionOracleIo),
         jwks_fetcher: Box::new(ReqwestJwksFetcher),
+        compute_jobs: Default::default(),
         oracle_runtime: Mutex::new(neo_os_compute::oracle::providers::ProviderRuntime::default()),
         kms_diag: Mutex::new(KmsDiag::default()),
         price_plane_status,

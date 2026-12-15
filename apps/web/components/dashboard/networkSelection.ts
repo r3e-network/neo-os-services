@@ -28,6 +28,18 @@ export function getDashboardNetworkConfig(networkOverride?: string | null): Netw
   };
 }
 
+export type NetworkPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+// Server-rendered examples must agree with useSearchParams().get('network'),
+// including when a URL contains several network parameters.
+export async function getNetworkPageConfig({ searchParams }: NetworkPageProps) {
+  const value = (await searchParams)?.network;
+  const key = getSelectedNetworkKey(Array.isArray(value) ? value[0] : value);
+  return getDashboardNetworkConfig(key);
+}
+
 export function getContractExplorerUrl(networkKey: string, contract: string) {
   const normalizedContract = String(contract || '').trim();
   if (!normalizedContract) return '';

@@ -891,6 +891,7 @@ pub fn test_state(
         price: Box::new(price.clone()),
         oracle_io: Box::new(oracle_io.clone()),
         jwks_fetcher: Box::new(jwks_fetcher.clone()),
+        compute_jobs: Default::default(),
         oracle_runtime: Mutex::new(neo_os_compute::oracle::providers::ProviderRuntime::default()),
         kms_diag: Mutex::new(KmsDiag::default()),
         price_plane_status: Arc::new(Mutex::new(crate::feed_status::PricePlaneStatus::default())),

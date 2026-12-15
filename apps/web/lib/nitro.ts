@@ -1,3 +1,4 @@
+import { createPublicRuntimeReader, readRuntimeText } from './public-runtime-read';
 import { trimString } from '@r3e-network/neo-os-services-shared/utils';
 import { appConfig } from './config';
 import { getSelectedNetwork, getSelectedNetworkKey } from './networks';
@@ -93,6 +94,12 @@ function normalizeRuntimeBaseUrl(value: string) {
   return value.trim().replace(/\/+$/, '');
 }
 
+type ProxyRead = {
+  lastResponse: { status: number; text: string; contentType: string; url: string } | null;
+  lastError: string | null;
+};
+const readCatalog = createPublicRuntimeReader<ProxyRead>();
+
 export async function proxyToNitro(
   path: string,
   init: RequestInit = {},
@@ -131,45 +138,75 @@ export async function proxyToNitro(
   baseHeaders.set('content-type', baseHeaders.get('content-type') || 'application/json');
   baseHeaders.set('x-morpheus-network', networkKey);
 
-  let lastResponse: { status: number; text: string; contentType: string; url: string } | null =
-    null;
-  let lastError: string | null = null;
-
-  for (const baseUrl of candidateUrls) {
-    try {
-      const headers = new Headers(baseHeaders);
-      const mayReceiveRuntimeCredential =
-        process.env.NODE_ENV !== 'production' ||
-        credentialedCandidates.has(normalizeRuntimeBaseUrl(baseUrl));
-      if (appConfig.nitroToken && mayReceiveRuntimeCredential) {
-        headers.set('authorization', `Bearer ${appConfig.nitroToken}`);
-        headers.set('x-nitro-token', appConfig.nitroToken);
-      } else if (!mayReceiveRuntimeCredential) {
-        headers.delete('authorization');
-        headers.delete('x-nitro-token');
+  async function load(shared?: AbortSignal): Promise<ProxyRead> {
+    let lastResponse: ProxyRead['lastResponse'] = null;
+    let lastError: string | null = null;
+    const deadline = performance.now() + 30_000;
+    for (const [index, baseUrl] of candidateUrls.entries()) {
+      shared?.throwIfAborted();
+      try {
+        const headers = new Headers(baseHeaders);
+        const mayReceiveRuntimeCredential =
+          process.env.NODE_ENV !== 'production' ||
+          credentialedCandidates.has(normalizeRuntimeBaseUrl(baseUrl));
+        if (appConfig.nitroToken && mayReceiveRuntimeCredential) {
+          headers.set('authorization', `Bearer ${appConfig.nitroToken}`);
+          headers.set('x-nitro-token', appConfig.nitroToken);
+        } else if (!mayReceiveRuntimeCredential) {
+          headers.delete('authorization');
+          headers.delete('x-nitro-token');
+        }
+        const url = baseUrl.replace(/\/$/, '') + path;
+        let response: Response;
+        let text: string;
+        if (shared) {
+          // Split one catalog budget across the remaining candidates. Fast
+          // failures leave their unused time available to the next attempt.
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) break;
+          const timeoutMs = Math.ceil(remaining / (candidateUrls.length - index));
+          ({ response, text } = await readRuntimeText(url, { headers }, shared, timeoutMs));
+        } else {
+          response = await fetch(url, {
+            ...init,
+            headers,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(30000),
+          });
+          text = await response.text();
+        }
+        lastResponse = {
+          status: response.status,
+          text,
+          contentType: response.headers.get('content-type') || 'application/json',
+          url: baseUrl,
+        };
+        if (response.ok || !isRetryableStatus(response.status)) {
+          break;
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
       }
-      const response = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
-        ...init,
-        headers,
-        cache: 'no-store',
-        // Public/read-only callers may have more than one explicit candidate.
-        // Confidential production calls are reduced to one candidate above.
-        signal: AbortSignal.timeout(30000),
-      });
-      const text = await response.text();
-      lastResponse = {
-        status: response.status,
-        text,
-        contentType: response.headers.get('content-type') || 'application/json',
-        url: baseUrl,
-      };
-      if (response.ok || !isRetryableStatus(response.status)) {
-        break;
-      }
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
     }
+
+    return { lastResponse, lastError };
   }
+
+  // Only the fixed public GET has identical inputs. Requests with custom
+  // headers, bodies or other per-caller options always use separate fetches.
+  const catalog =
+    !confidential &&
+    path === '/compute/functions' &&
+    init.method === 'GET' &&
+    Object.keys(init).every((key) => key === 'method' || key === 'signal');
+  const { lastResponse, lastError } = catalog
+    ? await readCatalog(
+        JSON.stringify([networkKey, candidateUrls, [...credentialedCandidates]]),
+        init.signal ?? undefined,
+        load
+      )
+    : await load();
+  if (catalog) init.signal?.throwIfAborted();
 
   if (!lastResponse) {
     if (operation) {
@@ -213,7 +250,9 @@ export async function proxyToNitro(
       });
     } catch {}
   }
-  return new Response(lastResponse.text, {
+  // Fetch forbids even an empty string as a body for these status codes.
+  const body = [204, 205, 304].includes(lastResponse.status) ? null : lastResponse.text;
+  return new Response(body, {
     status: lastResponse.status,
     headers: { 'content-type': lastResponse.contentType },
   });

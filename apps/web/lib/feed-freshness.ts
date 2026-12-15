@@ -1,4 +1,5 @@
 import { KNOWN_FEED_PROVIDER_PREFIXES } from './feed-defaults';
+import { firstStaleAt } from './feed-snapshot';
 import { trimString } from './strings';
 
 // Shared staleness policy for everything this app serves off the on-chain
@@ -106,14 +107,19 @@ export function isTradFiMarketClosed(date: Date) {
 
 /** Per-pair budget: TradFi pairs widen while their market is closed. */
 export function staleAfterSecondsForPair(pair: unknown, date: Date) {
+  return pairBudget(pair, date).staleAfter;
+}
+
+function pairBudget(pair: unknown, date: Date) {
   const base = feedStaleAfterSeconds();
   const tradfiPairs = csvSetFromEnv('MORPHEUS_FEED_TRADFI_PAIRS', DEFAULT_TRADFI_PAIRS);
-  if (!tradfiPairs.has(bareFeedPair(pair)) || !isTradFiMarketClosed(date)) return base;
+  const marketClosed = tradfiPairs.has(bareFeedPair(pair)) && isTradFiMarketClosed(date);
+  if (!marketClosed) return { staleAfter: base, marketClosed };
   const weekendAge = positiveNumberFromEnv(
     'MORPHEUS_FEED_TRADFI_WEEKEND_AGE_SEC',
     DEFAULT_TRADFI_WEEKEND_AGE_SECONDS
   );
-  return Math.max(base, weekendAge);
+  return { staleAfter: Math.max(base, weekendAge), marketClosed };
 }
 
 /**
@@ -129,14 +135,10 @@ export function classifyFeedAge(
 ): FeedAgeClassification {
   const nowMs = options.nowMs ?? Date.now();
   const date = new Date(nowMs);
-  const staleAfter = staleAfterSecondsForPair(options.pair ?? '', date);
-  const marketClosed =
-    csvSetFromEnv('MORPHEUS_FEED_TRADFI_PAIRS', DEFAULT_TRADFI_PAIRS).has(
-      bareFeedPair(options.pair ?? '')
-    ) && isTradFiMarketClosed(date);
-
+  const { staleAfter, marketClosed } = pairBudget(options.pair, date);
   const timestamp = Number(timestampSeconds);
-  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+  const timestampIso = new Date(timestamp * 1000).toJSON();
+  if (!timestampIso || timestamp <= 0) {
     return {
       age_seconds: null,
       stale_after_seconds: staleAfter,
@@ -155,7 +157,17 @@ export function classifyFeedAge(
     // freshness — treat it as stale so it cannot be served as ok.
     stale: ageSeconds > staleAfter || ageSeconds < 0,
     timestamp,
-    timestamp_iso: new Date(timestamp * 1000).toISOString(),
+    timestamp_iso: timestampIso,
     market_closed: marketClosed,
   };
+}
+
+// Only whole HTTP cache seconds are safe, including any stale-while-revalidate interval.
+export function feedCacheSeconds(age: FeedAgeClassification, nowMs: number) {
+  if (age.stale || age.age_seconds === null) return 0;
+  const deadline = Math.min(
+    firstStaleAt(nowMs, age.stale_after_seconds, age.age_seconds),
+    new Date(nowMs).setUTCHours(24, 0, 0, 0)
+  );
+  return Math.max(0, Math.floor((deadline - nowMs) / 1000));
 }

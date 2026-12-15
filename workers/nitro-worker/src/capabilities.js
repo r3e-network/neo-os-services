@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { ComputeHistory } from './compute/jobs.js';
 import { getWorkflowDefinition } from '@r3e-network/neo-os-services-shared';
 import { env, json, jsonError, sanitizeErrorMessage, trimString } from './platform/core.js';
 import { getDerivedKeySummary } from './platform/nitro-signer.js';
@@ -17,11 +18,7 @@ import {
   parseMessageId,
   NEOX_DECRYPT_CHAIN_ALIASES,
 } from './oracle/index.js';
-import {
-  handleComputeExecute,
-  handleComputeFunctions,
-  handleComputeJobs,
-} from './compute/index.js';
+import { handleComputeExecute, handleComputeFunctions } from './compute/index.js';
 import { handleSignPayload, handleRelayTransaction, handleTxProxyInvoke } from './chain/index.js';
 import {
   handleNeoDidProviders,
@@ -198,23 +195,28 @@ function handleFeedsCatalog() {
   return json(200, { pairs: listFeedSymbols() });
 }
 
-function handleFeedsPriceByPath({ path, url }) {
-  return handleFeedsPrice(
-    decodeURIComponent(path.split('/').pop() || 'NEO-USD'),
-    Object.fromEntries(url.searchParams.entries())
-  );
+function priceRead({ path, url, request, payload }, pathSymbol = null) {
+  const query = Object.fromEntries(url.searchParams.entries());
+  const symbol = pathSymbol ?? query.symbol ?? payload.symbol ?? 'NEO-USD';
+  if (
+    pathSymbol &&
+    ((query.symbol != null && query.symbol !== pathSymbol) ||
+      (payload.symbol != null && payload.symbol !== pathSymbol))
+  )
+    return json(400, { error: 'conflicting feed symbol' });
+  const first = path.split('/')[1];
+  const networks = [request.headers.get('x-morpheus-network'), first === 'feeds' ? null : first];
+  for (const key of ['network', 'morpheus_network', 'runtime_network', 'environment']) {
+    networks.push(payload[key], ...url.searchParams.getAll(key));
+  }
+  if (
+    new Set(networks.filter((v) => v != null).map((v) => String(v).trim().toLowerCase())).size > 1
+  )
+    return json(400, { error: 'quote network mismatch' });
+  return handleFeedsPrice(symbol, { ...query, ...payload, symbol });
 }
 
-async function handleFeedsPriceByQuery({ url, payload }) {
-  return handleFeedsPrice(url.searchParams.get('symbol') || payload.symbol || 'NEO-USD', {
-    ...Object.fromEntries(url.searchParams.entries()),
-    ...payload,
-  });
-}
-
-function handleComputeJobsById({ path }) {
-  return handleComputeJobs(path.split('/').pop() || null);
-}
+const computeHistory = new ComputeHistory();
 
 // D4 — an upstream data-source failure (the *provider* is down/slow, not a bad
 // request) must surface as a gateway error (502/504) with a machine-readable
@@ -260,7 +262,7 @@ async function handleOracleHeartbeat() {
 // Capability registry
 //
 // Each capability: { id, paths, actions?, featurePath, handler }
-//   paths: [{ match } | { pattern }] — match is path.endsWith(), pattern is RegExp.test()
+//   paths: [{ match } | { pattern }] — match is exact, with optional network prefix, pattern is RegExp.test()
 //   actions: payload.action values that also trigger this capability
 //   featurePath: human-readable path for the health/features endpoint
 //   handler: async ({ path, url, payload, request }) => Response
@@ -369,15 +371,20 @@ const CAPABILITIES = [
   },
   {
     id: 'feeds_price_symbol',
-    paths: [{ pattern: /\/feeds\/price\/.+/ }],
+    paths: [
+      {
+        pattern:
+          /^\/(?:(?:mainnet|testnet)\/)?feeds\/price\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(?::[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/,
+      },
+    ],
     featurePath: 'feeds/price/:symbol',
-    handler: handleFeedsPriceByPath,
+    handler: (context) => priceRead(context, context.path.split('/').at(-1)),
   },
   {
     id: 'feeds_price',
     paths: [{ match: '/feeds/price' }],
     featurePath: 'feeds/price',
-    handler: handleFeedsPriceByQuery,
+    handler: priceRead,
   },
   {
     id: 'vrf_random',
@@ -394,24 +401,11 @@ const CAPABILITIES = [
     handler: async ({ payload }) => handleOracleFeedRequest(payload),
   },
   {
-    id: 'txproxy_invoke',
-    paths: [{ match: '/txproxy/invoke' }],
-    featurePath: 'txproxy/invoke',
-    handler: async ({ payload }) => handleTxProxyInvoke(payload),
-  },
-  {
     id: 'sign_payload',
     paths: [{ match: '/sign/payload' }],
     actions: ['sign_payload'],
     featurePath: 'sign/payload',
     handler: async ({ payload }) => handleSignPayload(payload),
-  },
-  {
-    id: 'relay_transaction',
-    paths: [{ match: '/relay/transaction' }],
-    actions: ['relay_transaction'],
-    featurePath: 'relay/transaction',
-    handler: async ({ payload }) => handleRelayTransaction(payload),
   },
   {
     id: 'paymaster_authorize',
@@ -449,21 +443,44 @@ const CAPABILITIES = [
     workflow: getWorkflowDefinition('compute.execute'),
     paths: [{ match: '/compute/execute' }],
     featurePath: 'compute/execute',
-    handler: async ({ payload }) => handleComputeExecute(payload),
+    handler: (context) => computeHistory.execute(context, handleComputeExecute),
   },
   {
     id: 'compute_jobs_id',
-    paths: [{ pattern: /\/compute\/jobs\/.+/ }],
+    paths: [
+      { pattern: /^\/(?:(?:mainnet|testnet)\/)?compute\/jobs\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/ },
+    ],
     featurePath: 'compute/jobs/:id',
-    handler: handleComputeJobsById,
+    handler: (context) => computeHistory.read(context, context.path.split('/').at(-1)),
   },
   {
     id: 'compute_jobs',
     paths: [{ match: '/compute/jobs' }],
     featurePath: 'compute/jobs',
-    handler: () => handleComputeJobs(),
+    handler: (context) => computeHistory.read(context),
   },
 ];
+
+// The historical Node worker still owns these operator routes. They are
+// deliberately absent from the measured host and from public proxy targets.
+// Route parity checks this closed set separately from the runtime contract.
+const LEGACY_TRANSACTIONS = [
+  {
+    id: 'txproxy_invoke',
+    paths: [{ match: '/txproxy/invoke' }],
+    featurePath: 'txproxy/invoke',
+    handler: async ({ payload }) => handleTxProxyInvoke(payload),
+  },
+  {
+    id: 'relay_transaction',
+    paths: [{ match: '/relay/transaction' }],
+    actions: ['relay_transaction'],
+    featurePath: 'relay/transaction',
+    handler: async ({ payload }) => handleRelayTransaction(payload),
+  },
+];
+
+const WORKER_CAPABILITIES = [...CAPABILITIES, ...LEGACY_TRANSACTIONS];
 
 // ---------------------------------------------------------------------------
 // Resolver
@@ -496,7 +513,7 @@ export function isRoutablePath(path, route) {
  */
 export function resolveCapability(path, payload = {}) {
   // Phase 1: path-based matching (first match wins)
-  for (const cap of CAPABILITIES) {
+  for (const cap of WORKER_CAPABILITIES) {
     for (const route of cap.paths) {
       if (isRoutablePath(path, route)) {
         return { capability: cap, matchedBy: 'path' };
@@ -504,13 +521,11 @@ export function resolveCapability(path, payload = {}) {
     }
   }
 
-  // Phase 2: action-based fallback — only for capabilities that explicitly
-  // declare actions; sensitive signing / relay capabilities are path-only
-  // (their actions list is empty), so an arbitrary `payload.action` cannot
-  // reach them.
+  // Preserve only explicit action aliases. In particular, relay_transaction
+  // has a historical alias while txproxy_invoke remains path-only.
   const action = payload.action;
   if (action) {
-    for (const cap of CAPABILITIES) {
+    for (const cap of WORKER_CAPABILITIES) {
       if (cap.actions && cap.actions.includes(action)) {
         return { capability: cap, matchedBy: 'action' };
       }
@@ -530,8 +545,13 @@ export function resolveRouteName(path, payload = {}) {
 }
 
 /**
- * Return the list of feature paths for the /health endpoint.
+ * Shared runtime contract, distinct from the historical Node health response.
  */
-export function listCapabilityFeatures() {
+export function listRuntimeCapabilityFeatures() {
   return CAPABILITIES.map((cap) => cap.featurePath);
+}
+
+// /health describes this worker, including the existing compatibility routes.
+export function listCapabilityFeatures() {
+  return WORKER_CAPABILITIES.map((cap) => cap.featurePath);
 }

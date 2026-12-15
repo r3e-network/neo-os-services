@@ -16,7 +16,12 @@ export async function GET(request: Request) {
     return badRequest(`unknown network "${network}"; expected "mainnet" or "testnet"`);
   }
   return Response.json(
-    { providers: BUILTIN_PROVIDER_CATALOG },
+    {
+      providers:
+        new URL(request.url).searchParams.get('view') === 'status'
+          ? BUILTIN_PROVIDER_CATALOG.map(({ id }) => ({ id }))
+          : BUILTIN_PROVIDER_CATALOG,
+    },
     { headers: { 'cache-control': 'public, max-age=300, stale-while-revalidate=600' } }
   );
 }

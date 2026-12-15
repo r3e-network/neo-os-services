@@ -36,10 +36,13 @@ export function ComputeEditor({
   return (
     <div className="flex flex-col gap-6">
       {/* Code editor */}
-      <div className="card-industrial stagger-2" style={{ padding: '0', marginBottom: '2rem' }}>
+      <div
+        className="card-industrial workflow-panel stagger-2"
+        style={{ padding: '0', marginBottom: '2rem' }}
+      >
         <div
           style={{
-            padding: '1.5rem',
+            padding: 'var(--workflow-padding, 1.5rem)',
             borderBottom: '1px solid var(--border-dim)',
             background: 'rgba(83, 58, 253, 0.045)',
           }}
@@ -58,7 +61,7 @@ export function ComputeEditor({
             <Code className="text-neo" size={16} /> Runtime Logic
           </h3>
         </div>
-        <div style={{ padding: '1.5rem' }}>
+        <div style={{ padding: 'var(--workflow-padding, 1.5rem)' }}>
           <textarea
             className="code-editor"
             value={userCode}
@@ -108,10 +111,10 @@ export function ComputeEditor({
       </div>
 
       {/* Mock input */}
-      <div className="card-industrial stagger-3" style={{ padding: '0' }}>
+      <div className="card-industrial workflow-panel stagger-3" style={{ padding: '0' }}>
         <div
           style={{
-            padding: '1.5rem',
+            padding: 'var(--workflow-padding, 1.5rem)',
             borderBottom: '1px solid var(--border-dim)',
             background: 'rgba(83, 58, 253, 0.045)',
           }}
@@ -130,7 +133,7 @@ export function ComputeEditor({
             <FileCode className="text-neo" size={16} /> Test Input and Callback
           </h3>
         </div>
-        <div style={{ padding: '1.5rem' }}>
+        <div style={{ padding: 'var(--workflow-padding, 1.5rem)' }}>
           <div className="grid grid-2" style={{ gap: '1rem', marginBottom: '1rem' }}>
             <div className="form-group">
               <label className="form-label" htmlFor="compute-wallet-callback-hash">

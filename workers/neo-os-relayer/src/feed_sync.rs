@@ -9,10 +9,10 @@ use neo_os_chain_evm::{
 use neo_os_chain_n3::tx::{NonceSource, OsNonce};
 use neo_os_chain_n3::{
     custody::{CustodyClient as N3CustodyClient, CustodyConnection},
-    rpc::{parse_u128_field, NeoRpcClient},
+    rpc::NeoRpcClient,
     tx::{
-        confirm_fulfill_execution, normalize_hash160, resolve_signer, NEO_N3_FEE_PADDING,
-        NEO_N3_SYSTEM_FEE_HEADROOM_DIVISOR,
+        confirm_fulfill_execution, normalize_hash160, padded_network_fee, resolve_signer,
+        simulate_system_fee, BroadcastOptions,
     },
     HttpTransport as N3HttpTransport,
 };
@@ -271,9 +271,8 @@ where
     }
 }
 
-/// Return `true` only after one signed transaction is broadcast and a concrete
-/// status-1 receipt is persisted; `false` is the enclave's attested no-update
-/// decision and performs no broadcast.
+/// Return true when the signed transaction is durably staged for the caller
+/// to resolve, or confirmed in the synchronous path. False means no update.
 fn deliver_neox_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter, N: NonceSource>(
     config: &RelayerConfig,
     state: &mut JsObject,
@@ -464,9 +463,8 @@ fn deliver_neox_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter, N: NonceS
     if let Some(journal) = journal {
         let stage =
             json!({"chain":"neox","request_id":"feed","tx_hash":decoded.tx_hash,"raw":signed_tx});
-        persist_feed_prepared(journal, "neox", &response, &stage)?;
-        return crate::delivery::persist_and_publish(config, "neox", transport, journal, &stage)
-            .map(|_| true);
+        journal_feed_plan(journal, "neox", &response, &stage)?;
+        return Ok(true);
     }
     let node_hash = rpc
         .send_raw_transaction(&signed_tx)
@@ -522,15 +520,35 @@ where
     W: EvmWaiter + Sync,
     N: NonceSource,
 {
+    deliver_feed_with_baseline(
+        config,
+        chain,
+        || Ok(baseline),
+        transport,
+        waiter,
+        nonce,
+        journal,
+    )
+}
+
+/// Baselines are needed only to plan a new update. Existing immutable
+/// decisions can always be recovered independently of the price store.
+pub(crate) fn deliver_feed_with_baseline<T, W, N, B>(
+    config: &RelayerConfig,
+    chain: &str,
+    load_baseline: impl FnOnce() -> Result<B, String>,
+    transport: &T,
+    waiter: &W,
+    nonce: &N,
+    journal: &dyn DeliveryJournal,
+) -> Result<DeliveryReceipt, String>
+where
+    T: HttpTransport + N3HttpTransport,
+    W: EvmWaiter + Sync,
+    N: NonceSource,
+    B: std::borrow::Borrow<Value>,
+{
     journal.ensure_lease()?;
-    if journal.get("signed").is_none() {
-        if let Some(stage) = journal
-            .get("prepared")
-            .and_then(|p| p.get("signed_delivery").cloned())
-        {
-            journal.persist("signed", stage)?;
-        }
-    }
     if let Some(stage) = journal.get("signed") {
         return resume_signed(config, chain, transport, journal, &stage);
     }
@@ -542,13 +560,18 @@ where
         exception: None,
         onchain_state: None,
     };
-    if journal
-        .get("prepared")
-        .and_then(|p| p.get("no_update").and_then(Value::as_bool))
-        == Some(true)
-    {
-        return Ok(no_update());
+    if let Some(prepared) = journal.get("prepared") {
+        match (prepared.get("signed_delivery"), prepared.get("no_update")) {
+            (Some(stage), None | Some(Value::Bool(false))) if stage.is_object() => {
+                journal.persist("signed", stage.clone())?;
+                return resume_signed(config, chain, transport, journal, stage);
+            }
+            (None, Some(Value::Bool(true))) => return Ok(no_update()),
+            _ => return Err("invalid prepared feed decision".into()),
+        }
     }
+    let snapshot = load_baseline()?;
+    let baseline = snapshot.borrow();
     let mut state = neo_os_core::state::create_empty_relayer_state();
     if baseline.is_object() {
         state.set(
@@ -654,9 +677,24 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
         CustodyConnection::new(custody_url, custody_token, Some(timeout_ms))?,
     );
     let updater = resolve_signer(&custody, &key_id)?;
-    let updater_hash = parse_hash160_display(&normalize_hash160(&updater.script_hash))?;
+    let signer_hash = normalize_hash160(&updater.script_hash);
+    let updater_hash = parse_hash160_display(&signer_hash)?;
     let symbols = feed_symbols(config)?;
     let baseline = feed_baseline(state, "neo_n3");
+    // The fenced claim owns the turn. Read it once so all fee passes
+    // prioritize the same configured pair, even if a lease renewal races.
+    let retry_turn = if write_mode == "updateFeed" && symbols.len() > 1 {
+        journal
+            .and_then(|j| j.get("feed_retry_turn"))
+            .map(|turn| {
+                turn.as_u64()
+                    .filter(|n| *n > 0)
+                    .ok_or("invalid durable feed retry turn")
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let freshness_nonce = format!(
         "{:08x}{:08x}{:08x}{:08x}",
         nonce_source.nonce(),
@@ -685,6 +723,7 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
         0,
         timeout_ms,
         write_mode,
+        retry_turn,
     )?;
     if validate_n3_no_update_response(&first, write_mode)? {
         if let Some(j) = journal {
@@ -705,32 +744,12 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
         &freshness_nonce,
         write_mode,
     )?;
-    let zero_tx = FeedTx {
-        nonce: first_plan.tx_nonce,
-        valid_until_block: first_plan.valid_until_block,
-        system_fee: 0,
-        network_fee: 0,
-        signer: FeedSigner {
-            script_hash: updater_hash,
-        },
-        script: &first_plan.script,
+    let options = BroadcastOptions {
+        label: "Neo N3 pricefeed",
+        system_fee_headroom: true,
+        ..Default::default()
     };
-    let invoke = rpc
-        .call(
-            "invokescript",
-            json!([
-                neo_os_core::base64::encode_standard(zero_tx.script),
-                [{"account": normalize_hash160(&updater.script_hash), "scopes": "CalledByEntry"}]
-            ]),
-        )
-        .map_err(|error| error.to_string())?;
-    ensure_n3_invoke_halt(&invoke, "initial feed simulation")?;
-    let gas = parse_u128_field(&invoke, "gasconsumed")
-        .ok_or_else(|| "Neo N3 feed simulation omitted gasconsumed".to_string())?;
-    let mut system_fee = gas
-        .checked_add(gas / NEO_N3_SYSTEM_FEE_HEADROOM_DIVISOR)
-        .and_then(|value| value.checked_add(NEO_N3_FEE_PADDING))
-        .ok_or_else(|| "Neo N3 feed system fee overflowed".to_string())?;
+    let mut system_fee = simulate_system_fee(&rpc, &first_plan.script, &signer_hash, &options)?;
 
     // A signed zero-network-fee transaction is required for the node's witness
     // size calculation. This pass is also never broadcast.
@@ -748,6 +767,7 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
         0,
         timeout_ms,
         write_mode,
+        retry_turn,
     )?;
     if validate_n3_no_update_response(&fee_plan, write_mode)? {
         if let Some(j) = journal {
@@ -774,8 +794,7 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
     let fee_tx = FeedTx {
         nonce: fee_plan.tx_nonce,
         valid_until_block: fee_plan.valid_until_block,
-        system_fee: u64::try_from(system_fee)
-            .map_err(|_| "Neo N3 feed system fee exceeds u64".to_string())?,
+        system_fee,
         network_fee: 0,
         signer: FeedSigner {
             script_hash: updater_hash,
@@ -785,11 +804,7 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
     let fee_payload = neo_os_core::base64::encode_standard(
         &fee_tx.serialize_signed(std::slice::from_ref(&fee_plan.witness)),
     );
-    let mut network_fee = rpc
-        .calculate_network_fee(&fee_payload)
-        .map_err(|error| error.to_string())?
-        .checked_add(NEO_N3_FEE_PADDING)
-        .ok_or_else(|| "Neo N3 feed network fee overflowed".to_string())?;
+    let mut network_fee = padded_network_fee(&rpc, &fee_payload, system_fee)?;
 
     // Prices are fetched inside the measured fold on every pass. Re-simulate
     // the FINAL returned script and re-size its witness; retry boundedly when a
@@ -810,6 +825,7 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
             network_fee,
             timeout_ms,
             write_mode,
+            retry_turn,
         )?;
         if validate_n3_no_update_response(&response, write_mode)? {
             if let Some(j) = journal {
@@ -837,44 +853,26 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
             let tx = FeedTx {
                 nonce: plan.tx_nonce,
                 valid_until_block: plan.valid_until_block,
-                system_fee: u64::try_from(system_fee)
-                    .map_err(|_| "Neo N3 feed system fee exceeds u64".to_string())?,
-                network_fee: u64::try_from(network_fee)
-                    .map_err(|_| "Neo N3 feed network fee exceeds u64".to_string())?,
+                system_fee,
+                network_fee,
                 signer: FeedSigner {
                     script_hash: updater_hash,
                 },
                 script: &plan.script,
             };
-            let final_invoke = rpc
-                .call(
-                    "invokescript",
-                    json!([
-                        neo_os_core::base64::encode_standard(tx.script),
-                        [{"account": normalize_hash160(&updater.script_hash), "scopes": "CalledByEntry"}]
-                    ]),
-                )
-                .map_err(|error| error.to_string())?;
-            ensure_n3_invoke_halt(&final_invoke, "final feed simulation")?;
-            let final_gas = parse_u128_field(&final_invoke, "gasconsumed")
-                .ok_or_else(|| "Neo N3 final feed simulation omitted gasconsumed".to_string())?;
-            let needed_system = final_gas
-                .checked_add(final_gas / NEO_N3_SYSTEM_FEE_HEADROOM_DIVISOR)
-                .and_then(|value| value.checked_add(NEO_N3_FEE_PADDING))
-                .ok_or_else(|| "Neo N3 final feed system fee overflowed".to_string())?;
+            let needed_system = simulate_system_fee(&rpc, tx.script, &signer_hash, &options)?;
             let signed = neo_os_core::base64::encode_standard(
                 &tx.serialize_signed(std::slice::from_ref(&plan.witness)),
             );
-            let needed_network = rpc
-                .calculate_network_fee(&signed)
-                .map_err(|error| error.to_string())?
-                .checked_add(NEO_N3_FEE_PADDING)
-                .ok_or_else(|| "Neo N3 final feed network fee overflowed".to_string())?;
+            let needed_network = padded_network_fee(&rpc, &signed, system_fee.max(needed_system))?;
             (needed_system, needed_network, signed, tx.hash_display())
         };
         if needed_system > system_fee || needed_network > network_fee {
             system_fee = system_fee.max(needed_system);
             network_fee = network_fee.max(needed_network);
+            system_fee
+                .checked_add(network_fee)
+                .ok_or("Neo N3 total fee out of range")?;
             continue;
         }
         final_plan = Some((plan, signed, tx_hash));
@@ -885,9 +883,8 @@ fn deliver_n3_feed<T: HttpTransport + N3HttpTransport, W: EvmWaiter + Sync, N: N
     })?;
     if let Some(journal) = journal {
         let stage = json!({"chain":"neo_n3","request_id":"feed","tx_hash":tx_hash,"raw":signed_base64,"valid_until_block":plan.valid_until_block});
-        persist_feed_prepared(journal, "neo_n3", &plan.response, &stage)?;
-        return crate::delivery::persist_and_publish(config, "neo_n3", transport, journal, &stage)
-            .map(|_| true);
+        journal_feed_plan(journal, "neo_n3", &plan.response, &stage)?;
+        return Ok(true);
     }
     if !rpc
         .send_raw_transaction(&signed_base64)
@@ -940,10 +937,11 @@ fn call_n3_feed_host<T: HttpTransport + N3HttpTransport>(
     freshness_nonce: &str,
     block_count: u32,
     tx_nonce: u32,
-    system_fee: u128,
-    network_fee: u128,
+    system_fee: u64,
+    network_fee: u64,
     timeout_ms: u64,
     write_mode: &str,
+    retry_turn: Option<u64>,
 ) -> Result<Value, String> {
     let endpoint = service_endpoint(
         nitro
@@ -954,7 +952,7 @@ fn call_n3_feed_host<T: HttpTransport + N3HttpTransport>(
             .ok_or_else(|| "Rust enclave feed URL is not configured".to_string())?,
         "/feed/sign",
     )?;
-    let body = json!({
+    let mut body = json!({
         "chain": "neo_n3",
         "network": config.network,
         "write_mode": write_mode,
@@ -970,6 +968,12 @@ fn call_n3_feed_host<T: HttpTransport + N3HttpTransport>(
             "nonce": tx_nonce,
         }
     });
+    if write_mode == "updateFeed" && symbols.len() > 1 {
+        body["pair_selection"] = json!("oldest_due");
+        if let Some(turn) = retry_turn {
+            body["pair_retry_turn"] = json!(turn);
+        }
+    }
     let token = nitro
         .get("token")
         .and_then(Value::as_str)
@@ -996,6 +1000,17 @@ fn call_n3_feed_host<T: HttpTransport + N3HttpTransport>(
     }
     if response.get("status").and_then(Value::as_str) == Some("no-update") {
         validate_n3_no_update_response(&response, write_mode)?;
+    } else if write_mode == "updateFeed" {
+        // TestNet chooses one eligible symbol inside the enclave on every
+        // pass. A valid signature alone does not bind it to this request.
+        let requested = response
+            .pointer("/pairs/0")
+            .and_then(Value::as_str)
+            .and_then(|pair| pair.strip_prefix("TWELVEDATA:"))
+            .is_some_and(|symbol| symbols.iter().any(|item| item == symbol));
+        if !requested {
+            return Err("Rust enclave Neo N3 feed returned an unrequested pair".into());
+        }
     }
     Ok(response)
 }
@@ -1129,8 +1144,8 @@ fn parse_n3_signed_plan(
     updater: &neo_os_chain_n3::tx::CustodySigner,
     updater_hash: [u8; 20],
     network_magic: u32,
-    system_fee: u128,
-    network_fee: u128,
+    system_fee: u64,
+    network_fee: u64,
     expected_tx_nonce: u32,
     expected_valid_until_block: u32,
     freshness_nonce: &str,
@@ -1288,10 +1303,8 @@ fn parse_n3_signed_plan(
     let tx = FeedTx {
         nonce: tx_nonce,
         valid_until_block,
-        system_fee: u64::try_from(system_fee)
-            .map_err(|_| "Neo N3 feed system fee exceeds u64".to_string())?,
-        network_fee: u64::try_from(network_fee)
-            .map_err(|_| "Neo N3 feed network fee exceeds u64".to_string())?,
+        system_fee,
+        network_fee,
         signer: FeedSigner {
             script_hash: updater_hash,
         },
@@ -1330,24 +1343,10 @@ fn parse_n3_signed_plan(
     })
 }
 
-fn ensure_n3_invoke_halt(value: &Value, label: &str) -> Result<(), String> {
-    let state = value
-        .get("state")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    if !state.eq_ignore_ascii_case("HALT") {
-        let detail = value
-            .get("exception")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or("missing concrete HALT state");
-        return Err(format!("Neo N3 {label} did not HALT ({state}): {detail}"));
-    }
-    Ok(())
-}
-
-fn persist_feed_prepared(
+/// Store both recovery checkpoints before the single resume_signed call in
+/// deliver_feed_journaled. Resolving the receipt here as well would discard
+/// the first HALT/FAULT and could rebroadcast on an inconsistent second read.
+fn journal_feed_plan(
     journal: &dyn DeliveryJournal,
     chain: &str,
     response: &Value,
@@ -1359,7 +1358,15 @@ fn persist_feed_prepared(
     } else {
         persist_n3_feed_baseline(&mut state, response)?;
     }
-    journal.persist("prepared",json!({"feed_response":response,"feed_baseline_patch":feed_baseline(&state,chain),"signed_delivery":stage}))
+    journal.persist(
+        "prepared",
+        json!({
+            "feed_response":response,
+            "feed_baseline_patch":feed_baseline(&state, chain),
+            "signed_delivery":stage,
+        }),
+    )?;
+    journal.persist("signed", stage.clone())
 }
 
 fn persist_n3_feed_baseline(state: &mut JsObject, response: &Value) -> Result<(), String> {
@@ -1820,10 +1827,20 @@ mod tests {
         singular_abi: bool,
         include_mode_fields: bool,
         no_update_mode: Option<&'static str>,
+        execution_states: Mutex<VecDeque<&'static str>>,
         calls: Mutex<Vec<(String, String)>>,
     }
 
     impl N3FeedTransport {
+        fn rpc_count(&self, method: &str) -> usize {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, body)| body.contains(method))
+                .count()
+        }
+
         fn new() -> Self {
             Self::with_options(false, true)
         }
@@ -1853,6 +1870,7 @@ mod tests {
                 singular_abi,
                 include_mode_fields,
                 no_update_mode: None,
+                execution_states: Mutex::new(VecDeque::new()),
                 calls: Mutex::new(Vec::new()),
             }
         }
@@ -2030,7 +2048,8 @@ mod tests {
                 "calculatenetworkfee" => json!({"networkfee":"123456"}),
                 "sendrawtransaction" => json!(true),
                 "getapplicationlog" => json!({
-                    "executions": [{"vmstate":"HALT", "exception": null}]
+                    "txid": request["params"][0],
+                    "executions": [{"vmstate":self.execution_states.lock().unwrap().pop_front().unwrap_or("HALT"), "exception": null}]
                 }),
                 method => return Err(format!("unexpected Neo N3 RPC method {method}")),
             };
@@ -2435,6 +2454,157 @@ mod tests {
             .all(|body| body.contains("\"operation\":\"updateFeed\"")));
     }
 
+    #[derive(Default)]
+    struct FeedJournal(Mutex<serde_json::Value>);
+
+    impl super::DeliveryJournal for FeedJournal {
+        fn get(&self, stage: &str) -> Option<serde_json::Value> {
+            self.0.lock().unwrap().get(stage).cloned()
+        }
+
+        fn persist(&self, stage: &str, value: serde_json::Value) -> Result<(), String> {
+            let mut journal = self.0.lock().unwrap();
+            assert!(journal.get(stage).is_none(), "overwrote {stage}");
+            journal[stage] = value;
+            Ok(())
+        }
+
+        fn ensure_lease(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn journaled_testnet_feed(
+        transport: &N3FeedTransport,
+        journal: &FeedJournal,
+    ) -> Result<super::DeliveryReceipt, String> {
+        let mut config = testnet_per_pair_config();
+        config.raw["feedSync"]["symbols"] = json!(["GAS-USD", "NEO-USD"]);
+        super::deliver_feed_journaled(
+            &config,
+            "neo_n3",
+            &json!({"GAS-USD":{"price":1.0, "timestamp":1699999900,"round":99}}),
+            transport,
+            &NoWait(Mutex::new(1_700_000_000_000)),
+            &FixedNonce(1),
+            journal,
+        )
+    }
+
+    #[test]
+    fn journaled_feed_uses_first_terminal_receipt_and_only_patches_signed_pair() {
+        for vm_state in ["HALT", "FAULT"] {
+            let transport = N3FeedTransport::testnet_per_pair();
+            // An inconsistent second node read must not turn a final decision into
+            // an ambiguous delivery or cause an unnecessary repeat submission.
+            transport
+                .execution_states
+                .lock()
+                .unwrap()
+                .extend([vm_state, ""]);
+            let journal = FeedJournal::default();
+            let receipt = journaled_testnet_feed(&transport, &journal).unwrap();
+            assert_eq!(receipt.vm_state, vm_state);
+            let stages = journal.0.lock().unwrap();
+            assert_eq!(stages["signed"]["tx_hash"], receipt.tx_hash);
+            assert_eq!(stages["prepared"]["signed_delivery"], stages["signed"]);
+            assert_eq!(
+                stages["prepared"]["feed_baseline_patch"],
+                json!({"NEO-USD":{"price":123.0,"timestamp":1700000000.0,"round":1.0}})
+            );
+            assert_eq!(transport.rpc_count("getapplicationlog"), 1);
+            assert_eq!(transport.rpc_count("\"pair_selection\":\"oldest_due\""), 3);
+            assert_eq!(transport.rpc_count("sendrawtransaction"), 0);
+            assert_eq!(transport.rpc_count("pair_retry_turn"), 0);
+        }
+    }
+
+    #[test]
+    fn journaled_failure_rotation_is_fixed_across_fee_passes_and_signed_recovery() {
+        let transport = N3FeedTransport::testnet_per_pair();
+        transport
+            .execution_states
+            .lock()
+            .unwrap()
+            .extend(["", "HALT"]);
+        let journal = FeedJournal(Mutex::new(json!({"feed_retry_turn":2})));
+        let pending = journaled_testnet_feed(&transport, &journal).unwrap_err();
+        assert!(
+            pending.starts_with("delivery pending confirmation:"),
+            "{pending}"
+        );
+        assert_eq!(transport.rpc_count("\"pair_retry_turn\":2"), 3);
+        let signed = journal.0.lock().unwrap()["signed"].clone();
+        let receipt = journaled_testnet_feed(&transport, &journal).unwrap();
+        assert_eq!(receipt.vm_state, "HALT");
+        assert_eq!(signed["tx_hash"], receipt.tx_hash);
+        assert_eq!(transport.rpc_count("\"pair_retry_turn\":2"), 3);
+        assert_eq!(transport.rpc_count("sendrawtransaction"), 1);
+    }
+
+    #[test]
+    fn journaled_pending_feed_recovers_exact_signed_bytes_without_planning_again() {
+        let transport = N3FeedTransport::testnet_per_pair();
+        transport
+            .execution_states
+            .lock()
+            .unwrap()
+            .extend(["", "HALT"]);
+        let journal = FeedJournal::default();
+        let error = journaled_testnet_feed(&transport, &journal).unwrap_err();
+        assert!(
+            error.starts_with("delivery pending confirmation:"),
+            "{error}"
+        );
+        let signed = journal.0.lock().unwrap()["signed"].clone();
+        let receipt = journaled_testnet_feed(&transport, &journal).unwrap();
+        assert_eq!(signed["tx_hash"], receipt.tx_hash);
+        assert_eq!(receipt.vm_state, "HALT");
+        assert_eq!(transport.rpc_count("getapplicationlog"), 2);
+        assert_eq!(transport.rpc_count("sendrawtransaction"), 1);
+        let calls = transport.calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(url, _)| url.ends_with("/feed/sign"))
+                .count(),
+            3
+        );
+        let sent = calls
+            .iter()
+            .find(|(_, body)| body.contains("sendrawtransaction"))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent.1).unwrap()["params"][0],
+            signed["raw"]
+        );
+    }
+
+    #[test]
+    fn singular_feed_rejects_pair_outside_configured_symbols_before_publication() {
+        let mut config = testnet_per_pair_config();
+        config.raw["feedSync"]["symbols"] = json!(["GAS-USD"]);
+        // This test transport returns a valid NEO plan even if only GAS is requested.
+        let transport = N3FeedTransport::testnet_per_pair();
+        let result = process_feed_sync_with(
+            &config,
+            &mut create_empty_relayer_state(),
+            1_700_000_000_000.0,
+            &transport,
+            &NoWait(Mutex::new(1_700_000_000_000)),
+            &FixedNonce(1),
+        );
+        assert!(
+            result
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("unrequested pair")),
+            "{result:?}"
+        );
+        assert_eq!(transport.rpc_count("invokescript"), 0);
+        assert_eq!(transport.rpc_count("sendrawtransaction"), 0);
+    }
+
     #[test]
     fn n3_abi_probe_selects_testnet_per_pair_and_rejects_mainnet_downgrade() {
         let singular = json!({
@@ -2535,8 +2705,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn neox_feed_requires_identity_plan_simulation_broadcast_receipt_and_persistence() {
+    fn neox_feed_replies() -> (Vec<(u16, serde_json::Value)>, String) {
         let selector =
             &neo_os_chain_evm::keccak256(b"updateFeeds(string[],uint256[],uint256[],uint256[])")
                 [..4];
@@ -2544,7 +2713,7 @@ mod tests {
         calldata.extend_from_slice(&[0u8; 128]);
         let (signed, updater_address, updater_public_key) = signed_tx(&calldata);
         let tx_hash = decode_signed_eip1559(&signed).unwrap().tx_hash;
-        let transport = ScriptedTransport::new(vec![
+        let replies = vec![
             (
                 200,
                 json!({
@@ -2581,6 +2750,43 @@ mod tests {
                 }),
             ),
             (200, rpc(json!("0x186a0"))),
+        ];
+        (replies, tx_hash)
+    }
+
+    #[test]
+    fn journaled_neox_feed_keeps_first_terminal_receipt() {
+        for (status, expected) in [("0x0", "FAULT"), ("0x1", "HALT")] {
+            let (mut replies, hash) = neox_feed_replies();
+            replies.push((
+                200,
+                rpc(json!({
+                    "transactionHash": hash, "status": status, "blockNumber": "0x63",
+                })),
+            ));
+            let transport = ScriptedTransport::new(replies);
+            let receipt = super::deliver_feed_journaled(
+                &config("neox"),
+                "neox",
+                &json!({}),
+                &transport,
+                &NoWait(Mutex::new(1_700_000_000_000)),
+                &FixedNonce(9),
+                &FeedJournal::default(),
+            )
+            .unwrap();
+            assert_eq!(receipt.tx_hash, hash);
+            assert_eq!(receipt.vm_state, expected);
+            let calls = transport.calls.lock().unwrap();
+            assert_eq!(calls.len(), 7);
+            assert!(calls[6].1.contains("eth_getTransactionReceipt"));
+        }
+    }
+
+    #[test]
+    fn neox_feed_requires_identity_plan_simulation_broadcast_receipt_and_persistence() {
+        let (mut replies, tx_hash) = neox_feed_replies();
+        replies.extend([
             (200, rpc(json!(tx_hash.clone()))),
             (
                 200,
@@ -2591,6 +2797,7 @@ mod tests {
                 })),
             ),
         ]);
+        let transport = ScriptedTransport::new(replies);
         let mut state = create_empty_relayer_state();
         let result: FeedSyncResult = process_feed_sync_with(
             &config("neox"),

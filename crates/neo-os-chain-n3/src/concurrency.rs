@@ -7,59 +7,64 @@
 //! * the returned error is the one from the LOWEST failing index (the JS
 //!   `Promise.all` surfaces the first rejection in input order).
 //!
-//! Blocking transports throughout: one OS thread per lane, joined before
-//! returning (`std::thread::scope`).
+//! The caller runs one lane, including when a block worker scans transactions.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub fn map_with_concurrency<T, R, E, F>(items: &[T], limit: usize, worker: F) -> Result<Vec<R>, E>
 where
     T: Sync,
     R: Send,
-    E: Send + Clone,
+    E: Send,
     F: Fn(&T) -> Result<R, E> + Sync,
 {
     if items.is_empty() {
         return Ok(Vec::new());
     }
     let width = limit.clamp(1, items.len());
-    let results: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
-    let first_error: Mutex<Option<E>> = Mutex::new(None);
-    let cursor = AtomicUsize::new(0);
+    if width == 1 {
+        return items.iter().map(worker).collect();
+    }
 
+    let results: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
+    // Claim work and publish errors under one lock, without holding it during
+    // the actual RPC. In-flight workers can still report a lower failed index.
+    let queue = Mutex::new((0usize, None::<(usize, E)>));
     std::thread::scope(|scope| {
-        for _ in 0..width {
-            scope.spawn(|| loop {
-                if first_error.lock().expect("error lock").is_some() {
+        let run = || loop {
+            let index = {
+                let mut guard = queue.lock().expect("queue lock");
+                let (next, failure) = &mut *guard;
+                if failure.is_some() || *next >= items.len() {
                     return;
                 }
-                let index = cursor.fetch_add(1, Ordering::SeqCst);
-                if index >= items.len() {
+                let index = *next;
+                *next += 1;
+                index
+            };
+            match worker(&items[index]) {
+                Ok(value) => {
+                    results.lock().expect("results lock")[index] = Some(value);
+                }
+                Err(error) => {
+                    let mut guard = queue.lock().expect("queue lock");
+                    let (_, failure) = &mut *guard;
+                    if failure.as_ref().is_none_or(|(prior, _)| index < *prior) {
+                        *failure = Some((index, error));
+                    }
                     return;
                 }
-                match worker(&items[index]) {
-                    Ok(value) => {
-                        results.lock().expect("results lock")[index] = Some(value);
-                    }
-                    Err(error) => {
-                        let mut guard = first_error.lock().expect("error lock");
-                        // Lowest index wins: an earlier failure recorded by
-                        // another lane stays authoritative.
-                        match &*guard {
-                            None => *guard = Some(error),
-                            Some(existing) => {
-                                let _ = existing.clone();
-                            }
-                        }
-                        return;
-                    }
-                }
-            });
+            }
+        };
+        // Start the other lanes first. Running one lane here keeps the
+        // same concurrency bound without parking a thread at every level.
+        for _ in 1..width {
+            scope.spawn(run);
         }
+        run();
     });
 
-    if let Some(error) = first_error.into_inner().expect("error lock") {
+    if let (_, Some((_, error))) = queue.into_inner().expect("queue lock") {
         return Err(error);
     }
     let slots = results.into_inner().expect("results lock");
@@ -81,7 +86,7 @@ pub fn resolve_scan_concurrency(configured: Option<usize>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn preserves_input_order_under_concurrency() {
@@ -112,11 +117,58 @@ mod tests {
     }
 
     #[test]
+    fn failure_reports_lowest_input_index_even_if_that_worker_finishes_later() {
+        let started = std::sync::Barrier::new(2);
+        let error = map_with_concurrency(&[0, 1], 2, |&index| {
+            started.wait();
+            if index == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err::<(), _>(index)
+        });
+        assert_eq!(error, Err(0));
+    }
+
+    #[test]
     fn resolve_scan_concurrency_clamps_to_one_through_eight() {
         assert_eq!(resolve_scan_concurrency(None), 4);
         assert_eq!(resolve_scan_concurrency(Some(0)), 4);
         assert_eq!(resolve_scan_concurrency(Some(2)), 2);
         assert_eq!(resolve_scan_concurrency(Some(99)), 8);
+    }
+
+    #[test]
+    fn serial_work_needs_no_extra_worker_thread() {
+        let caller = std::thread::current().id();
+        for (items, width) in [(vec![1], 4), (vec![1, 2], 1)] {
+            let output = map_with_concurrency(&items, width, |value| {
+                assert_eq!(std::thread::current().id(), caller);
+                Ok::<_, ()>(*value)
+            })
+            .unwrap();
+            assert_eq!(output, items);
+        }
+    }
+
+    #[test]
+    fn nested_scans_reuse_callers_without_losing_parallelism() {
+        // Two blocks, each with two transactions. Force every lane to be
+        // active together so no fast worker can consume its sibling's work.
+        let caller = std::thread::current().id();
+        let active = std::sync::Barrier::new(4);
+        let blocks = map_with_concurrency(&[0, 1], 2, |_| {
+            let block_thread = std::thread::current().id();
+            let tx_threads = map_with_concurrency(&[0, 1], 4, |_| {
+                active.wait();
+                Ok::<_, ()>(std::thread::current().id())
+            })?;
+            Ok::<_, ()>((block_thread, tx_threads))
+        })
+        .unwrap();
+        assert!(blocks.iter().any(|(thread, _)| *thread == caller));
+        for (thread, tx_threads) in blocks {
+            assert!(tx_threads.contains(&thread));
+        }
     }
 
     #[test]

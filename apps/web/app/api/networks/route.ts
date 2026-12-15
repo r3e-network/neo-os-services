@@ -1,3 +1,4 @@
+import { jsonTag, matchesJsonTag } from '@/lib/conditional-json';
 import { getSelectedNetwork, networkRegistry } from '@/lib/networks';
 import { publicApiHandler } from '@/lib/public-api-handler';
 import { recordOperationLog } from '@/lib/operation-logs';
@@ -15,20 +16,44 @@ function validateQuery(request: Request) {
   return { success: true as const };
 }
 
+// The registry is bundled configuration, replaced as a unit on deployment.
+// Resolve the selected network on every request. Cache only the two possible
+// encodings, never request-specific headers, rate limits or response streams.
+type Network = ReturnType<typeof getSelectedNetwork>;
+type RegistryBody = { selected: Network; available: typeof networkRegistry };
+const views = new WeakMap<Network, { body: RegistryBody; json: string; tag: string }>();
+
+function registryView() {
+  const selected = getSelectedNetwork();
+  const hit = views.get(selected);
+  if (hit) return hit;
+  const body = { selected, available: networkRegistry };
+  const json = JSON.stringify(body);
+  const view = { body, json, tag: jsonTag(json) };
+  views.set(selected, view);
+  return view;
+}
+
 export const GET = publicApiHandler(
-  async () => {
-    const body = {
-      selected: getSelectedNetwork(),
-      available: networkRegistry,
-    };
+  async (request) => {
+    const { body, json, tag } = registryView();
+    const unchanged = matchesJsonTag(request, tag);
+    const httpStatus = unchanged ? 304 : 200;
     await recordOperationLog({
       route: '/api/networks',
       method: 'GET',
       category: 'network',
-      responsePayload: body,
-      httpStatus: 200,
+      responsePayload: unchanged ? undefined : body,
+      httpStatus,
     });
-    return Response.json(body);
+    return new Response(unchanged ? null : json, {
+      status: httpStatus,
+      headers: {
+        'content-type': 'application/json',
+        'cache-control': 'private, no-cache',
+        etag: tag,
+      },
+    });
   },
   {
     requireAuth: false,

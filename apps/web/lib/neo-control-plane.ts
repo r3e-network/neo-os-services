@@ -54,19 +54,132 @@ export function resolveNeoN3Runtime(network: MorpheusNetwork) {
   };
 }
 
-type WorkerRelayResult = {
-  request_id?: string;
-  tx_hash?: string;
-  vm_state?: string | null;
-  exception?: string | null;
-  error?: string;
-};
+function transactionId(value: unknown) {
+  if (typeof value !== 'string' || !/^(?:0x)?[0-9a-f]{64}$/i.test(value)) return '';
+  const hex = value.replace(/^0x/i, '').toLowerCase();
+  return /^0+$/.test(hex) ? '' : hex;
+}
 
-// Operator intent on the oracle contract (fulfillRequest /
-// queueAutomationRequest) is relayed through the Nitro worker's custody-signed
-// txproxy lane: the worker builds, fee-estimates and custody-signs the
-// invocation as the updater account. No signer material ever leaves this
-// process, so the web tier holds no Neo N3 key.
+function successfulExecution(entry: unknown) {
+  if (!isPlainObject(entry)) return false;
+  // Neo RPC field casing differs between node implementations. Neither
+  // spelling may contradict a HALT or report an exception.
+  return (
+    (entry.vmstate ?? entry.VMState) === 'HALT' &&
+    (entry.VMState == null || entry.VMState === 'HALT') &&
+    (entry.exception == null || entry.exception === '') &&
+    (entry.Exception == null || entry.Exception === '')
+  );
+}
+
+function validateRelayReceipt(
+  body: Record<string, unknown>,
+  status: number,
+  network: MorpheusNetwork,
+  networkMagic: number,
+  requestId: string
+) {
+  // Older workers only returned a hash. If the worker also echoes identity
+  // fields they must describe this invocation, including the web-* namespace.
+  if (body.request_id !== undefined && body.request_id !== requestId) {
+    throw new Error('worker relay returned a different request_id');
+  }
+  if (
+    (body.network !== undefined && body.network !== network) ||
+    (body.target_chain !== undefined && body.target_chain !== 'neo_n3') ||
+    (body.network_magic !== undefined &&
+      body.network_magic !== networkMagic &&
+      body.network_magic !== String(networkMagic))
+  ) {
+    throw new Error('worker relay returned a different network or target chain');
+  }
+  // Queue callers treat a duplicate request_id as already queued. Only
+  // forward the worker's refusal after checking that it belongs to this job.
+  if (status < 200 || status >= 300) {
+    throw new Error(trimString(body.error) || `worker relay failed (${status})`);
+  }
+  if ((body.error != null && body.error !== '') || body.ok === false || body.success === false) {
+    throw new Error('worker relay reported a failure');
+  }
+  const hash = transactionId(body.tx_hash);
+  if (!hash || typeof body.tx_hash !== 'string') {
+    throw new Error('worker relay returned an invalid transaction hash');
+  }
+  const state = body.vm_state;
+  const exception = body.exception;
+  if ((state != null && state !== 'HALT') || (exception != null && exception !== '')) {
+    throw new Error('worker relay did not report a successful execution');
+  }
+
+  // A waited invocation can return HTTP 200 even on FAULT. The worker
+  // summarizes only the first execution, so check the rest when supplied.
+  const log = body.app_log;
+  if (log != null) {
+    if (
+      !isPlainObject(log) ||
+      (log.txid !== undefined && transactionId(log.txid) !== hash) ||
+      !Array.isArray(log.executions) ||
+      log.executions.length === 0 ||
+      !log.executions.every(successfulExecution)
+    ) {
+      throw new Error('worker relay returned an invalid or failed application log');
+    }
+  }
+  return { tx_hash: body.tx_hash, vm_state: state ?? null, exception: exception ?? null };
+}
+
+export class LegacyTxProxyUnavailable extends Error {
+  constructor() {
+    super('manual relay requires a compatible Nitro worker');
+  }
+}
+
+// The Rust host has no txproxy. Manual recovery may use an explicitly configured
+// historical worker, never an automatic fallback. Check the same base without
+// credentials before sending operator intent. Worker health is discovery only:
+// readiness also covers unrelated feed freshness and was added in later builds.
+async function requireLegacyTxProxy(apiBaseUrl: string, network: MorpheusNetwork) {
+  try {
+    const url = new URL(apiBaseUrl);
+    const prefix = url.pathname.split('/')[1];
+    if (
+      !['https:', 'http:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      /[?#]/.test(apiBaseUrl) ||
+      ((prefix === 'mainnet' || prefix === 'testnet') && prefix !== network)
+    ) {
+      throw new LegacyTxProxyUnavailable();
+    }
+    const response = await fetch(`${apiBaseUrl}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.status !== 200 || response.redirected) {
+      await response.body?.cancel();
+      throw new LegacyTxProxyUnavailable();
+    }
+    const health: unknown = await response.json();
+    if (
+      isPlainObject(health) &&
+      health.status === 'ok' &&
+      health.runtime === 'nitro-worker' &&
+      Array.isArray(health.features) &&
+      health.features.includes('txproxy/invoke')
+    ) {
+      return;
+    }
+  } catch {
+    // Do not expose the configured URL, response body or transport errors.
+  }
+  throw new LegacyTxProxyUnavailable();
+}
+
+// These two manual operator lanes use the historical worker's existing custody
+// policy. Normal production fulfillment belongs to the Rust relayer.
 async function relayNeoN3InvocationViaWorker(
   network: MorpheusNetwork,
   payload: {
@@ -75,7 +188,7 @@ async function relayNeoN3InvocationViaWorker(
     params: { type: string; value: unknown }[];
     wait: boolean;
   }
-): Promise<WorkerRelayResult> {
+) {
   const runtime = resolveNeoN3Runtime(network);
   if (!runtime.rpcUrl || !runtime.oracleHash) {
     throw new Error(`Neo N3 runtime is not configured for ${network}`);
@@ -94,6 +207,7 @@ async function relayNeoN3InvocationViaWorker(
       ? configuredCandidateUrls.slice(0, 1)
       : configuredCandidateUrls;
   if (candidateUrls.length === 0) {
+    if (process.env.NODE_ENV === 'production') throw new LegacyTxProxyUnavailable();
     throw new Error('MORPHEUS_RUNTIME_URL is not configured');
   }
 
@@ -114,10 +228,13 @@ async function relayNeoN3InvocationViaWorker(
   });
 
   let lastStatus = 503;
-  let lastBody: WorkerRelayResult = {};
-  for (const apiBaseUrl of candidateUrls) {
+  let lastBody: Record<string, unknown> = {};
+  for (const candidate of candidateUrls) {
+    const apiBaseUrl = candidate.replace(/\/$/, '');
+    if (process.env.NODE_ENV === 'production') await requireLegacyTxProxy(apiBaseUrl, network);
     try {
-      const response = await fetch(`${apiBaseUrl.replace(/\/$/, '')}/txproxy/invoke`, {
+      const response = await fetch(`${apiBaseUrl}/txproxy/invoke`, {
+        redirect: 'error',
         method: 'POST',
         headers,
         body,
@@ -131,7 +248,7 @@ async function relayNeoN3InvocationViaWorker(
         parsed = text ? JSON.parse(text) : {};
       } catch {}
       lastStatus = response.status;
-      lastBody = isPlainObject(parsed) ? (parsed as WorkerRelayResult) : {};
+      lastBody = isPlainObject(parsed) ? parsed : {};
       if (response.ok || !isRetryableStatus(response.status)) {
         break;
       }
@@ -141,13 +258,14 @@ async function relayNeoN3InvocationViaWorker(
     }
   }
 
-  if (lastStatus < 200 || lastStatus >= 300) {
-    throw new Error(trimString(lastBody.error) || `worker relay failed (${lastStatus})`);
-  }
-  if (!trimString(lastBody.tx_hash)) {
-    throw new Error('worker relay returned no transaction hash');
-  }
-  return lastBody;
+  // A bad receipt is not a transport failure. Never replay this invocation.
+  return validateRelayReceipt(
+    lastBody,
+    lastStatus,
+    network,
+    runtime.networkMagic,
+    payload.request_id
+  );
 }
 
 export async function fulfillNeoN3RequestViaBackend(input: {

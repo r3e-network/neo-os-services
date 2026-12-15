@@ -1,6 +1,6 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { withSentryConfig } from '@sentry/nextjs';
+import { withSentryConfig } from '@sentry/nextjs/config';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +39,9 @@ export const nextConfig = {
   // Self-contained build: trace from the app root only. The Vercel build
   // container no longer materializes monorepo siblings (see vendor/neo-shared).
   outputFileTracingRoot: __dirname,
+  outputFileTracingIncludes: {
+    '/docs/r/*': ['./vendor/monorepo/docs/*.md'],
+  },
   devIndicators: false,
   images: {
     formats: ['image/avif', 'image/webp'],

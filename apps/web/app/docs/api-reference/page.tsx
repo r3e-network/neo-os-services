@@ -1,6 +1,11 @@
+import { ResolverScope } from '@/components/ui/ResolverScope';
 import { Code2 } from 'lucide-react';
-import { BUILTIN_FUNCTIONS } from '@/lib/docs-data';
-import { NETWORKS } from '@/lib/onchain-data';
+import styles from './compute.module.css';
+import { BUILTIN_FUNCTIONS, builtinRequest, oracleExample } from '@/lib/docs-data';
+import {
+  getNetworkPageConfig,
+  type NetworkPageProps,
+} from '@/components/dashboard/networkSelection';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 
 // Public HTTP edge surface served by the Vercel app. Each row mirrors the
@@ -23,18 +28,32 @@ const PUBLIC_HTTP_ROUTES = [
     method: 'POST',
     path: '/api/compute/execute',
     rateLimit: '20 / minute / IP',
-    desc: 'Run a builtin or custom-JS compute function inside the enclave. Requires target_chain to be neo_n3 when supplied.',
+    desc: 'Requires runtime authorization. Run a builtin or custom-JS compute function inside the enclave. Requires target_chain to be neo_n3 when supplied.',
   },
   {
     method: 'GET',
     path: '/api/feeds/[symbol]',
     rateLimit: 'unmetered (read)',
-    desc: 'Latest price quote for a symbol. Accepts ?provider, ?project_slug, ?provider_params (URL-encoded JSON).',
+    desc: 'Latest on-chain quote for one symbol. Select mainnet or testnet with ?network. Legacy provider parameters do not change the source.',
+  },
+  {
+    method: 'GET',
+    path: '/api/feeds/status',
+    rateLimit: '30 / minute / IP',
+    desc: 'Per-pair freshness, age and update limits. Use ?view=status for the compact monitoring response.',
+  },
+  {
+    method: 'GET',
+    path: '/api/onchain/aggregate',
+    rateLimit: 'unmetered (read)',
+    desc: 'Dashboard snapshot with quotes for ?pairs=NEO-USD,GAS-USD. The limit parameter controls only the record list (1–200, default 50). Use view=monitor for independent Oracle fee and feed checks, quotes and runtime status. Check onchainState.partial and each section before use. The monitor omits raw records, provider lists and network configuration.',
   },
 ];
 
-export default function DocsApiReference() {
-  const oracleDomain = NETWORKS.neo_n3.domains.oracle || 'unassigned';
+export default async function DocsApiReference(props: NetworkPageProps) {
+  const network = await getNetworkPageConfig(props);
+  const oracleDomain = network.oracleDomain || 'unassigned';
+  const example = oracleExample(network.name, network.oracleContract);
 
   return (
     <div className="fade-in">
@@ -59,75 +78,34 @@ export default function DocsApiReference() {
         className="lead"
         style={{ fontSize: '1.15rem', color: 'var(--text-primary)', marginBottom: '2.5rem' }}
       >
-        Complete technical specifications for the Morpheus smart contracts and the Enclave
-        Javascript SDK.
+        Integrate a Neo N3 contract, resolve a NeoDID, or look up a compute request body and HTTP
+        endpoint.
       </p>
 
       <h2>1. Smart Contract Interface (Neo N3 C#)</h2>
-      <p>The active on-chain interface is the Neo N3 C# call pattern below.</p>
-
-      <div
-        style={{
-          padding: '0',
-          overflow: 'hidden',
-          marginBottom: '2.5rem',
-          background: 'var(--bg-panel)',
-          border: '1px solid var(--border-dim)',
-          borderRadius: 'var(--ns-radius-sm)',
-        }}
-      >
-        <div
-          style={{
-            padding: '1rem 1.5rem',
-            borderBottom: '1px solid var(--border-dim)',
-            display: 'flex',
-            alignItems: 'center',
-          }}
-        >
-          <span
-            style={{
-              fontSize: '0.8rem',
-              fontWeight: 800,
-              fontFamily: 'var(--font-mono)',
-              color: 'var(--text-primary)',
-              textTransform: 'uppercase',
-              letterSpacing: 0,
-            }}
-          >
-            Oracle Call Pattern
-          </span>
-        </div>
-        <div style={{ padding: '1.5rem', background: 'var(--bg-code)', overflowX: 'auto' }}>
-          <pre style={{ margin: 0, border: 'none', background: 'transparent' }}>
-            <code
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.8rem',
-                lineHeight: 1.6,
-                color: 'var(--text-primary)',
-              }}
-            >{`// ${NETWORKS.neo_n3.name} Oracle: ${NETWORKS.neo_n3.oracle}
-
-string payloadJson = "{\"symbol\":\"TWELVEDATA:NEO-USD\",\"json_path\":\"price\",\"target_chain\":\"neo_n3\"}";
-
-Contract.Call(
- MorpheusOracleHash,
- "request",
- CallFlags.All,
- "privacy_oracle",
- (ByteString)payloadJson,
- Runtime.ExecutingScriptHash,
- "onOracleResult"
-);`}</code>
-          </pre>
-        </div>
-      </div>
-
-      <p>
-        To interact with NeoOS Oracle (deployed as MorpheusOracle) on {NETWORKS.neo_n3.name}, use{' '}
-        <code>Contract.Call</code> against <code>{NETWORKS.neo_n3.oracle}</code> or NeoNS{' '}
-        <code>{oracleDomain}</code>.
-      </p>
+      {example ? (
+        <>
+          <p>
+            This example calls the Oracle on {network.name} at <code>{network.oracleContract}</code>
+            {oracleDomain !== 'unassigned' && (
+              <>
+                {' '}
+                (NeoNS <code>{oracleDomain}</code>)
+              </>
+            )}
+            . Register the consumer for callbacks and fund its Oracle credit before use.
+          </p>
+          <CodeBlock
+            language="csharp"
+            title={network.name + ' Oracle'}
+            code={example}
+            maxHeight="24rem"
+            collapsible
+          />
+        </>
+      ) : (
+        <p>No Oracle contract is configured for {network.name}.</p>
+      )}
 
       <h2>2. NeoDID Resolution</h2>
       <p>
@@ -184,132 +162,35 @@ Accept: application/did+ld+json`}</code>
         </div>
       </div>
 
+      <ResolverScope />
       <p>
         The resolver exposes the public service DID document, TEE verifier JWK, registry anchors,
         and subject namespaces without leaking provider UIDs or nullifiers.
       </p>
 
-      <h2>3. Enclave SDK (Javascript)</h2>
+      <h2>3. Built-in compute requests</h2>
       <p>
-        When using built-in compute, Morpheus exposes a fixed catalog of functions. Custom JS
+        These JSON examples are request bodies for authorized callers of{' '}
+        <code>POST /api/compute/execute</code>. Replace placeholder inputs before use. Custom JS
         compute receives <code>input</code> and <code>helpers</code>; Oracle custom JS receives{' '}
         <code>data</code>, <code>context</code>, and <code>helpers</code>.
       </p>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-          gap: '1.5rem',
-        }}
-      >
+      <div className={styles.examples}>
         {BUILTIN_FUNCTIONS.map((fn) => (
-          <div
-            key={fn.name}
-            style={{
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-lg)',
-              padding: '1.5rem',
-              borderTop: '3px solid var(--accent-purple)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                marginBottom: '0.75rem',
-                alignItems: 'flex-start',
-              }}
-            >
-              <code
-                style={{
-                  color: 'var(--neo-green)',
-                  fontWeight: 800,
-                  fontSize: '0.95rem',
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
-                {fn.name}
-              </code>
-              <span
-                className="badge-outline"
-                style={{
-                  color: 'var(--accent-purple)',
-                  fontSize: '0.55rem',
-                  padding: '0.2rem 0.5rem',
-                  borderColor: 'var(--accent-purple)',
-                  textTransform: 'uppercase',
-                }}
-              >
-                {fn.category}
-              </span>
-            </div>
-            <p
-              style={{
-                fontSize: '0.85rem',
-                color: 'var(--text-secondary)',
-                marginBottom: '1.5rem',
-                lineHeight: 1.6,
-              }}
-            >
-              {fn.desc}
+          <details key={fn.name}>
+            <summary>
+              <code>{fn.name}</code> <span>{fn.category}</span>
+            </summary>
+            <p>{fn.desc}</p>
+            <p>
+              Input · <code>{fn.params}</code>
             </p>
-            <div
-              style={{
-                background: 'var(--bg-code)',
-                padding: '1rem',
-                borderRadius: 'var(--ns-radius-sm)',
-                border: '1px solid var(--border-dim)',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '0.65rem',
-                  color: 'var(--text-muted)',
-                  marginBottom: '0.5rem',
-                  fontFamily: 'var(--font-mono)',
-                  letterSpacing: 0,
-                }}
-              >
-                // PARAMETERS
-              </div>
-              <div
-                style={{
-                  fontSize: '0.75rem',
-                  color: 'var(--text-primary)',
-                  marginBottom: '1.5rem',
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
-                {fn.params}
-              </div>
-
-              <div
-                style={{
-                  fontSize: '0.65rem',
-                  color: 'var(--text-muted)',
-                  marginBottom: '0.5rem',
-                  fontFamily: 'var(--font-mono)',
-                  letterSpacing: 0,
-                }}
-              >
-                // EXAMPLE
-              </div>
-              <code
-                style={{
-                  display: 'block',
-                  fontSize: '0.75rem',
-                  color: 'var(--text-primary)',
-                  wordBreak: 'break-all',
-                  fontFamily: 'var(--font-mono)',
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                {fn.example}
-              </code>
-            </div>
-          </div>
+            {fn.template && <p>Template only. Replace the example inputs with your own values.</p>}
+            <pre>
+              <code>{builtinRequest(fn)}</code>
+            </pre>
+          </details>
         ))}
       </div>
 
@@ -370,10 +251,19 @@ Accept: application/did+ld+json`}</code>
         </table>
       </div>
 
+      <h3>Reading prices</h3>
+      <p>
+        Use <code>quotes[&quot;TWELVEDATA:NEO-USD&quot;]</code> in the aggregate response, even when
+        the pair falls outside the first page. Only use its numeric <code>price</code> when
+        <code> status</code> is <code>ok</code>. A stale quote keeps its display value for
+        reference. In the detailed feed status response, check <code>fresh</code> before using
+        <code> live.price</code>. Stale rows return <code>null</code> for that field. A missing or
+        invalid price counts as unsynced. Check <code>live.error</code> for the reason.
+      </p>
       <h3>Degraded / fallback shapes</h3>
       <p>
-        When an upstream provider is unavailable, <code>GET /api/feeds/[symbol]</code> responds with
-        HTTP <code>200</code> and a degraded envelope (so callers can distinguish &quot;no
+        When a usable on-chain quote is unavailable, <code>GET /api/feeds/[symbol]</code> responds
+        with HTTP <code>200</code> and a degraded envelope (so callers can distinguish &quot;no
         quote&quot; from a request error). The upstream status is also surfaced in the{' '}
         <code>x-morpheus-upstream-status</code> header. Invalid input returns HTTP <code>400</code>{' '}
         with <code>{`{ error: "..." }`}</code>.

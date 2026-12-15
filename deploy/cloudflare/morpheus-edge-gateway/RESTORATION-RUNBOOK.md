@@ -28,7 +28,8 @@ testnet).
 | `GET /{net}/api/runtime/catalog`                             | the edge, from the bundled `morpheus-runtime-catalog.json`  |
 | `GET /{net}/oracle/public-key`                               | `apps/web` `/api/oracle/public-key?network={net}`           |
 | `GET /{net}/providers`                                       | `apps/web` `/api/providers?network={net}`                   |
-| `GET /{net}/feeds/catalog`, `GET /{net}/feeds/status`        | `apps/web` `/api/feeds/catalog`, `/api/feeds/status`        |
+| `GET /{net}/feeds/catalog`                                   | `apps/web` `/api/feeds/catalog`                             |
+| `GET /{net}/feeds/status`                                    | `apps/web` `/api/feeds/status?network={net}`               |
 | `GET /{net}/feeds/price/<symbol>`                            | `apps/web` `/api/feeds/<symbol>?network={net}`              |
 | `POST /{net}/oracle/decrypt`, `/{net}/oracle/message-reveal` | the attested box, which gates each message in the TEE       |
 
@@ -39,9 +40,14 @@ same path; any value other than `mainnet` or `testnet` answers `500
 invalid_network_configuration`. Before this was configurable, unprefixed paths were
 always served on testnet, so on the mainnet-only deployment `/health` and
 `/v1/status` reported a healthy runtime as down. Monitors, status pages and
-integrators should use the prefixed form. After a redeploy the edge cache can keep
-an unprefixed answer from the previous deployment for up to its TTL (15 s for
-`/health`, 300 s for `/oracle/public-key` and `/feeds/catalog`).
+integrators should use the prefixed form. The gateway partitions its cache by
+resolved network, including on unprefixed requests. Existing downstream caches
+may retain responses from before the rollout until their original expiry.
+The current edge caps are 15 s for quotes, 30 s for public key metadata and
+300 s for the catalog. Shorter origin lifetimes and no-store take precedence.
+Roll out the Web network header before the gateway if clients use conditional
+`/feeds/status` requests. An older 200 can be checked from its JSON body, but a
+304 without a network cannot identify the snapshot and is refused.
 
 ## Problem
 

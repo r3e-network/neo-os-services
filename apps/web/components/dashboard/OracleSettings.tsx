@@ -10,7 +10,7 @@ interface OracleSettingsProps {
 
 export function OracleSettings({ onApplyPreset }: OracleSettingsProps) {
   return (
-    <div className="card-industrial" style={{ padding: '1.5rem' }}>
+    <div className="card-industrial workflow-presets">
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem' }}>
         <Zap size={18} color="var(--neo-green)" />
         <h3
@@ -25,33 +25,17 @@ export function OracleSettings({ onApplyPreset }: OracleSettingsProps) {
           Request Presets
         </h3>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <button
-          className="btn-secondary"
-          style={{ border: '1px solid var(--border-dim)' }}
-          onClick={() => onApplyPreset('public_quote')}
-        >
+      <div className="workflow-presets-list">
+        <button className="btn-secondary" onClick={() => onApplyPreset('public_quote')}>
           <Shield size={14} /> Public Quote
         </button>
-        <button
-          className="btn-secondary"
-          style={{ border: '1px solid var(--border-dim)' }}
-          onClick={() => onApplyPreset('private_api')}
-        >
+        <button className="btn-secondary" onClick={() => onApplyPreset('private_api')}>
           <Lock size={14} /> Private API
         </button>
-        <button
-          className="btn-secondary"
-          style={{ border: '1px solid var(--border-dim)' }}
-          onClick={() => onApplyPreset('boolean_check')}
-        >
+        <button className="btn-secondary" onClick={() => onApplyPreset('boolean_check')}>
           <Cpu size={14} /> Boolean Check
         </button>
-        <button
-          className="btn-secondary"
-          style={{ border: '1px solid var(--border-dim)' }}
-          onClick={() => onApplyPreset('hidden_builtin')}
-        >
+        <button className="btn-secondary" onClick={() => onApplyPreset('hidden_builtin')}>
           <Lock size={14} /> Hidden Built-in Params
         </button>
       </div>

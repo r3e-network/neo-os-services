@@ -5,8 +5,10 @@
  * neo-os-did owns the NeoDID files this repository runs and the NeoDID data it
  * reads. vendor/neo-os-did.pin.json names one neo-os-did commit and records,
  * for every pinned file, its path in neo-os-did (`source`), its path in this
- * repository (`dest`) and its SHA-256. A pinned file is a byte-identical copy:
- * a change it needs is made in neo-os-did and arrives by moving the pin.
+ * repository (`dest`) and its upstream SHA-256. The one Services transport
+ * adjustment to the Web resolver has an additional mandatory patch digest and
+ * output digest. Reverse and forward replay prove the exact upstream and
+ * deployed bytes even on CI without the sibling checkout.
  *
  * Consumer code (the worker lane, the resolver and its test, the API handlers,
  * the Rust protocol and enclave-host modules) sits at its consumer path, so its
@@ -26,7 +28,7 @@
  *      this repository runs or reads: dropping an entry would leave that file
  *      in place but unverified;
  *   4. a dest is missing, is not a regular file, or does not hash to its
- *      sha256;
+ *      sha256, or the Web resolver fails either digest or exact replay;
  *   5. a file under vendor/neo-os-did/ is not a declared dest (an orphan);
  *   6. a sibling neo-os-did checkout is found (NEOOS_DID_CHECKOUT, else
  *      ../neo-os-did or ../../neo-os-did) and its HEAD is not the pin commit,
@@ -39,8 +41,7 @@
  * CLI entry compares real paths, so a symlinked invocation still runs it.
  *
  * CI runs this gate without a neo-os-did checkout (the repository is private),
- * so there the sibling rules are skipped and the pin's sha256 values are
- * compared with the destinations only.
+ * so there only the sibling rules are skipped. Exact patch checks still run.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -50,6 +51,9 @@ import { fileURLToPath } from 'node:url';
 
 export const PIN_FILE = 'vendor/neo-os-did.pin.json';
 export const VENDOR_DIR = 'vendor/neo-os-did';
+const RESOLVER_SOURCE = 'packages/web/src/neodid-did.ts';
+const RESOLVER_DEST = 'apps/web/lib/neodid-did.ts';
+const RESOLVER_PATCH = 'vendor/neo-os-did.web-resolver.patch';
 
 /**
  * neo-os-did's local stand-ins for modules and data this repository owns (its
@@ -84,7 +88,7 @@ export const NEVER_VENDORED_SOURCES = Object.freeze([
  */
 export const REQUIRED_DESTINATIONS = Object.freeze([
   'workers/nitro-worker/src/neodid/index.js',
-  'apps/web/lib/neodid-did.ts',
+  RESOLVER_DEST,
   'apps/web/lib/neodid-did-common.ts',
   'apps/web/lib/neodid-did.test.ts',
   'apps/web/app/api/neodid/action-ticket/route.ts',
@@ -198,6 +202,27 @@ function auditPinShape(pin) {
       problems.push(`${label}: sha256 must be 64 lowercase hex characters`);
     }
   });
+  const resolver = pin.files.find((entry) => entry?.dest === RESOLVER_DEST);
+  const patch = pin.webResolverPatch;
+  if (resolver || patch !== undefined) {
+    if (
+      resolver?.source !== RESOLVER_SOURCE ||
+      !isPlainObject(patch) ||
+      patch.dest !== RESOLVER_DEST ||
+      patch.path !== RESOLVER_PATCH ||
+      Object.keys(patch).some(
+        (key) => !['dest', 'path', 'sha256', 'appliedSha256'].includes(key)
+      ) ||
+      typeof patch.sha256 !== 'string' ||
+      !SHA256.test(patch.sha256) ||
+      typeof patch.appliedSha256 !== 'string' ||
+      !SHA256.test(patch.appliedSha256)
+    ) {
+      problems.push(
+        `${PIN_FILE}: expected a digest-bound webResolverPatch for ${RESOLVER_DEST} only`
+      );
+    }
+  }
   return problems;
 }
 
@@ -208,7 +233,71 @@ function auditRequiredDestinations(files, requiredDestinations) {
     .map((dest) => `${PIN_FILE} does not pin required NeoDID destination ${dest}`);
 }
 
-function auditDestinations(root, files) {
+// Strict subset of unified diff for this one LF-terminated TypeScript file.
+// No file operations, offset search, fuzz, or dependence on git in offline CI.
+// Verify every context line, hunk offset and length in both directions.
+function replayResolverPatch(bytes, diff, reverse) {
+  const lines = bytes.toString('utf8').split('\n');
+  const patch = diff.toString('utf8').split('\n');
+  if (
+    patch.pop() !== '' ||
+    patch.length < 3 ||
+    patch[0] !== `--- a/${RESOLVER_DEST}` ||
+    patch[1] !== `+++ b/${RESOLVER_DEST}`
+  ) {
+    throw new Error('invalid single-file header');
+  }
+  const output = [];
+  const insert = reverse ? '-' : '+';
+  const remove = reverse ? '+' : '-';
+  let cursor = 0;
+  for (let i = 2; i < patch.length; ) {
+    const hunk = /^@@ -([1-9]\d*),([1-9]\d*) \+([1-9]\d*),([1-9]\d*) @@$/.exec(patch[i++]);
+    if (!hunk) throw new Error('invalid hunk header');
+    const [, a, n, b, m] = hunk.map(Number);
+    const [from, take, to, emit] = reverse ? [b, m, a, n] : [a, n, b, m];
+    if (from <= cursor || from > lines.length) throw new Error('invalid hunk position');
+    output.push(...lines.slice(cursor, from - 1));
+    cursor = from - 1;
+    if (output.length !== to - 1) throw new Error('unexpected output offset');
+    let changed = false;
+    while (i < patch.length && !patch[i].startsWith('@@')) {
+      const line = patch[i++];
+      const op = line[0] ?? ' '; // Empty context line with suppressBlankEmpty.
+      const text = line.slice(1);
+      if (![' ', '+', '-'].includes(op)) throw new Error('invalid hunk line');
+      if (op !== insert && lines[cursor++] !== text) throw new Error('context mismatch');
+      if (op !== remove) output.push(text);
+      if (op !== ' ') changed = true;
+    }
+    if (!changed || cursor !== from - 1 + take || output.length !== to - 1 + emit) {
+      throw new Error('invalid hunk length or empty change');
+    }
+  }
+  return Buffer.from(output.concat(lines.slice(cursor)).join('\n'));
+}
+
+function auditResolverPatch(root, entry, applied, patch) {
+  const path = join(root, RESOLVER_PATCH);
+  if (!existsSync(path) || !lstatSync(path).isFile()) {
+    return `missing or non-regular NeoDID resolver patch: ${RESOLVER_PATCH}`;
+  }
+  const diff = readFileSync(path);
+  if (digest(diff) !== patch.sha256)
+    return `NeoDID resolver patch digest mismatch: ${RESOLVER_PATCH}`;
+  try {
+    const upstream = replayResolverPatch(applied, diff, true);
+    if (digest(upstream) !== entry.sha256) return 'NeoDID resolver upstream digest mismatch';
+    if (!replayResolverPatch(upstream, diff, false).equals(applied)) {
+      return 'NeoDID resolver patch output mismatch';
+    }
+  } catch (error) {
+    return `NeoDID resolver patch replay failed: ${error.message}`;
+  }
+  return null;
+}
+
+function auditDestinations(root, { files, webResolverPatch }) {
   const problems = [];
   for (const entry of files) {
     const file = join(root, entry.dest);
@@ -220,9 +309,15 @@ function auditDestinations(root, files) {
       problems.push(`pinned NeoDID file is not a regular file: ${entry.dest}`);
       continue;
     }
-    const actual = digest(readFileSync(file));
-    if (actual !== entry.sha256) {
-      problems.push(`NeoDID pin drift: ${entry.dest} expected ${entry.sha256} got ${actual}`);
+    const bytes = readFileSync(file);
+    const actual = digest(bytes);
+    const patch = entry.dest === RESOLVER_DEST ? webResolverPatch : null;
+    const expected = patch ? patch.appliedSha256 : entry.sha256;
+    if (actual !== expected) {
+      problems.push(`NeoDID pin drift: ${entry.dest} expected ${expected} got ${actual}`);
+    } else if (patch) {
+      const problem = auditResolverPatch(root, entry, bytes, patch);
+      if (problem) problems.push(problem);
     }
   }
   return problems;
@@ -331,10 +426,17 @@ export function checkNeoDidVendor({
   summary.repository = pin.repository;
   summary.commit = pin.commit;
   summary.files = pin.files.length;
+  if (pin.webResolverPatch) {
+    summary.webResolver = {
+      upstreamSha256: pin.files.find((entry) => entry.dest === RESOLVER_DEST).sha256,
+      patchSha256: pin.webResolverPatch.sha256,
+      appliedSha256: pin.webResolverPatch.appliedSha256,
+    };
+  }
 
   const problems = [
     ...auditRequiredDestinations(pin.files, requiredDestinations),
-    ...auditDestinations(root, pin.files),
+    ...auditDestinations(root, pin),
     ...auditOrphans(root, pin.files),
   ];
   const sibling = findSiblingCheckout(root, env);

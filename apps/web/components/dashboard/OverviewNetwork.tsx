@@ -1,285 +1,95 @@
 'use client';
 
-import type { LiveQuote } from '@/lib/dashboard-types';
-import { getFeedDescriptor } from '@/lib/feed-defaults';
-
-type OnchainRecord = {
-  pair: string;
-  price_display: string;
-  timestamp: string;
-  timestamp_iso: string | null;
-  attestation_hash: string;
-};
+import { memo, useState } from 'react';
+import type { NetworkKey } from '@/lib/networks';
+import { FeedPairActions } from '@/components/ui/FeedPairActions';
+import styles from './monitor.module.css';
+import type { DashboardFeed } from '@/lib/dashboard-feeds';
+import type { FeedDescriptor } from '@/lib/feed-defaults';
 
 interface OverviewNetworkProps {
   selectedPair: string;
-  selectedRecord: OnchainRecord | null;
-  selectedDescriptor: ReturnType<typeof getFeedDescriptor>;
-  liveQuote: LiveQuote | null;
+  selectedRecord: DashboardFeed | null;
+  selectedDescriptor: FeedDescriptor | null;
+  network: NetworkKey;
   liveQuoteLoading: boolean;
-  liveDeltaPct: number | null;
 }
 
-export function OverviewNetwork({
+export const OverviewNetwork = memo(function OverviewNetwork({
+  network,
   selectedPair,
   selectedRecord,
   selectedDescriptor,
-  liveQuote,
   liveQuoteLoading,
-  liveDeltaPct,
 }: OverviewNetworkProps) {
+  const [open, setOpen] = useState(false);
+  const record = selectedRecord;
+  const descriptor = selectedDescriptor;
+  const observed = record?.timestamp ? new Date(record.timestamp) : null;
+  const state = record?.state ?? 'Unavailable';
   return (
-    <>
-      <section className="card-industrial stagger-2" style={{ padding: '2rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '1.25rem',
-          }}
-        >
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>
-              Selected Feed Detail
-            </h3>
-            <div
-              style={{ marginTop: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}
-            >
-              {selectedDescriptor?.label || selectedPair}
-            </div>
-          </div>
-          <span
-            className="badge-outline"
-            style={{ color: 'var(--neo-green)', borderColor: 'var(--neo-green)' }}
-          >
-            {selectedDescriptor?.category || 'Feed'}
+    <section
+      className={styles.detail}
+      aria-label="Selected feed detail"
+      aria-busy={liveQuoteLoading}
+    >
+      <div className={styles.title}>
+        <div>
+          <span>
+            {descriptor?.category || 'Feed'} · {descriptor?.sourceSymbol || selectedPair}
           </span>
+          <h3>{descriptor?.label || selectedPair}</h3>
         </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '1rem',
-          }}
-        >
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              PAIR
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {selectedPair}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              MEANING
-            </div>
-            <div style={{ color: 'var(--text-primary)' }}>
-              {selectedDescriptor?.meaning || 'No description available'}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              CHAIN VALUE
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {selectedRecord ? `$${selectedRecord.price_display}` : 'Not synced yet'}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              REAL-TIME SOURCE
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {liveQuoteLoading
-                ? 'Loading...'
-                : liveQuote?.price
-                  ? `$${liveQuote.price}`
-                  : 'Unavailable'}
-            </div>
-          </div>
+        <div>
+          <span className={styles.state} data-state={state}>
+            {state}
+          </span>
+          <strong>{record ? '$' + record.price : 'No verified price'}</strong>
         </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '1rem',
-            marginTop: '1rem',
-          }}
-        >
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              TWELVEDATA SYMBOL
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {selectedDescriptor?.sourceSymbol || '-'}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              UNIT
-            </div>
-            <div style={{ color: 'var(--text-primary)' }}>{selectedDescriptor?.unit || '-'}</div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              LIVE VS CHAIN
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {liveDeltaPct === null
-                ? '-'
-                : `${liveDeltaPct >= 0 ? '+' : ''}${liveDeltaPct.toFixed(2)}%`}
-            </div>
-          </div>
-          <div
-            style={{
-              padding: '1rem',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-dim)',
-              borderRadius: 'var(--ns-radius-md)',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '0.65rem',
-                color: 'var(--text-secondary)',
-                fontWeight: 800,
-                marginBottom: '0.35rem',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              LAST ON-CHAIN UPDATE
-            </div>
-            <div style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>
-              {selectedRecord?.timestamp_iso
-                ? new Date(selectedRecord.timestamp_iso).toLocaleString()
-                : '-'}
-            </div>
-          </div>
+      </div>
+      <p>{descriptor?.meaning || 'No description available'}</p>
+      {(state === 'Stale' || state === 'Expired') && (
+        <p className={styles.caution}>Last recorded price · for reference only</p>
+      )}
+      <dl className={styles.timing}>
+        <div>
+          <dt>Age at check / limit</dt>
+          <dd>
+            {typeof record?.age === 'number' && typeof record.limit === 'number'
+              ? record.age + 's / ' + record.limit + 's' + (record.closed ? ' · Closed' : '')
+              : 'Unavailable'}
+          </dd>
         </div>
-
-        {selectedDescriptor?.note && (
-          <p
-            style={{
-              marginTop: '1rem',
-              marginBottom: 0,
-              color: 'var(--text-secondary)',
-              lineHeight: 1.7,
-            }}
-          >
-            <strong style={{ color: 'var(--text-primary)' }}>Note:</strong>{' '}
-            {selectedDescriptor.note}
-          </p>
-        )}
-      </section>
-    </>
+        <div>
+          <dt>Last on-chain update</dt>
+          <dd>
+            {observed ? (
+              <time dateTime={observed.toISOString()}>{observed.toLocaleString()}</time>
+            ) : (
+              'Unavailable'
+            )}
+          </dd>
+        </div>
+      </dl>
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>Feed details</summary>
+        <dl className={styles.metadata}>
+          <div>
+            <dt>Pair</dt>
+            <dd>{selectedPair}</dd>
+          </div>
+          <div>
+            <dt>Twelve Data symbol</dt>
+            <dd>{descriptor?.sourceSymbol || '—'}</dd>
+          </div>
+          <div>
+            <dt>Unit</dt>
+            <dd>{descriptor?.unit || '—'}</dd>
+          </div>
+        </dl>
+        {descriptor?.note && <p>{descriptor.note}</p>}
+        {open && <FeedPairActions pair={selectedPair} network={network} />}
+      </details>
+    </section>
   );
-}
+});

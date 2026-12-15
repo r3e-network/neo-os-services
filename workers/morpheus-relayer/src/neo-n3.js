@@ -88,7 +88,7 @@ function createNeoRpcError(rpcUrl, method, status, detail) {
   );
 }
 
-async function neoRpcCall(configOrRpcUrl, method, params = []) {
+async function neoRpcCall(configOrRpcUrl, method, params = [], decodeRead, scanSignal) {
   const rpcUrls = getNeoN3RpcUrls(configOrRpcUrl);
   if (rpcUrls.length === 0) {
     throw new Error(`Neo RPC ${method} failed: no RPC endpoint configured`);
@@ -96,6 +96,7 @@ async function neoRpcCall(configOrRpcUrl, method, params = []) {
 
   let lastError = null;
   for (const rpcUrl of rpcUrls) {
+    scanSignal?.throwIfAborted();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
     try {
@@ -103,8 +104,19 @@ async function neoRpcCall(configOrRpcUrl, method, params = []) {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        signal: controller.signal,
+        signal: scanSignal ? AbortSignal.any([controller.signal, scanSignal]) : controller.signal,
       });
+      // Discovery reads drive the cursor. Validate before provider promotion
+      // while a second endpoint can still answer the same read.
+      if (scanSignal?.aborted) {
+        discardBody(response);
+        throw scanSignal.reason;
+      }
+      const discovery = method === 'getblockcount' || decodeRead;
+      if (discovery && (![200, 201].includes(response.status) || staleRead(response))) {
+        discardBody(response);
+        throw createNeoRpcError(rpcUrl, method, response.status, 'unavailable discovery read');
+      }
       const rawBody = await response.text();
       let body;
       try {
@@ -123,11 +135,24 @@ async function neoRpcCall(configOrRpcUrl, method, params = []) {
       if (body?.error) {
         throw createNeoRpcError(rpcUrl, method, 200, body.error.message || `${method} failed`);
       }
+      if (
+        discovery &&
+        (body?.jsonrpc !== '2.0' ||
+          body.id !== 1 ||
+          body.error != null ||
+          body.success === false ||
+          (method === 'getblockcount' && (!blockHeight(body.result) || body.result === 0)))
+      ) {
+        throw createNeoRpcError(rpcUrl, method, response.status, 'invalid discovery reply');
+      }
+      scanSignal?.throwIfAborted();
+      const result = decodeRead ? decodeRead(body.result) : body.result;
       if (typeof configOrRpcUrl === 'object') {
         promoteNeoN3RpcUrl(configOrRpcUrl, rpcUrl);
       }
-      return body.result;
+      return result;
     } catch (error) {
+      scanSignal?.throwIfAborted();
       lastError = error instanceof Error ? error : new Error(String(error));
     } finally {
       clearTimeout(timer);
@@ -234,49 +259,145 @@ export function hasNeoN3RelayerConfig(config) {
   );
 }
 
+function blockHeight(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+}
+
+function indexNetwork(config) {
+  const network = trimString(config.network);
+  if (network !== 'mainnet' && network !== 'testnet') throw new Error('n3index invalid network');
+  return network;
+}
+
+function staleRead(response) {
+  const h = response.headers;
+  return Boolean(
+    h &&
+    (/(?:^|[^a-z])stale(?:[^a-z]|$)/i.test(h.get('x-upstream-source') || '') ||
+      /^(?:STALE|UPDATING)$/i.test(h.get('x-edge-cache') || '') ||
+      /^(?:STALE|UPDATING)$/i.test(h.get('cf-cache-status') || '') ||
+      h.has('x-n3index-stale-age-seconds') ||
+      h.has('x-edge-filtered-fallback') ||
+      /(?:^|,)\s*11[01]\s/.test(h.get('warning') || ''))
+  );
+}
+
+function discardBody(response) {
+  void response.body?.cancel().catch(() => {});
+}
+
+// PostgREST-compatible deployments can omit X-Read-Evidence. With Fura,
+// validate the declared lower bound before treating a page as complete.
+// A committed historical interval remains usable when the current chain
+// head cannot be measured; the indexer's "fresh" flag is not a cursor.
+function indexEvidence(response, network, minHeight = 0) {
+  try {
+    if (![200, 206].includes(response.status) || staleRead(response)) {
+      throw new Error(`n3index unavailable or stale response: ${response.status}`);
+    }
+    const raw = response.headers.get('x-read-evidence');
+    if (raw == null) return null;
+    let evidence;
+    try {
+      evidence = JSON.parse(raw);
+    } catch {
+      throw new Error('n3index invalid read evidence');
+    }
+    const item = evidence?.[0];
+    if (
+      !Array.isArray(evidence) ||
+      evidence.length !== 1 ||
+      item?.network !== network ||
+      !blockHeight(item.as_of_block) ||
+      !blockHeight(item.indexed_tip_block) ||
+      item.as_of_block < minHeight ||
+      item.indexed_tip_block < item.as_of_block
+    ) {
+      throw new Error('n3index read evidence does not cover the requested interval');
+    }
+    return item;
+  } catch (error) {
+    discardBody(response);
+    throw error;
+  }
+}
+
 export async function getNeoN3LatestBlock(config) {
   const blockCount = await neoRpcCall(config, 'getblockcount');
-  return Number(blockCount) - 1;
+  return blockCount - 1;
 }
 
 export async function getNeoN3IndexedBlock(config) {
-  const network = trimString(config.network) === 'mainnet' ? 'mainnet' : 'testnet';
+  const network = indexNetwork(config);
   const baseUrl = trimString(config.neo_n3.indexerUrl || 'https://api.n3index.dev/rest/v1').replace(
     /\/$/,
     ''
   );
   const url = new URL(`${baseUrl}/indexer_state`);
   url.searchParams.set('network', `eq.${network}`);
-  url.searchParams.set('select', 'last_indexed_block');
+  url.searchParams.set('select', 'network,last_indexed_block');
   url.searchParams.set('limit', '1');
 
   const response = await fetch(url.toString(), {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(30_000),
   });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`n3index indexer_state failed: ${response.status} ${text}`.trim());
+  const evidence = indexEvidence(response, network);
+  const range = response.headers.get('content-range');
+  if (
+    (range !== null || response.status === 206) &&
+    !/^(?:items )?0-0\/(?:1|\*)$/.test(range || '')
+  ) {
+    discardBody(response);
+    throw new Error('n3index invalid indexer_state range');
   }
-
-  const rows = await response.json().catch(() => []);
-  const latest = Array.isArray(rows) ? Number(rows[0]?.last_indexed_block || 0) : 0;
-  if (!Number.isFinite(latest) || latest <= 0) {
+  const rows = await response.json().catch(() => null);
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  const raw = row?.last_indexed_block;
+  const latest = typeof raw === 'string' && /^(?:0|[1-9][0-9]{0,9})$/.test(raw) ? Number(raw) : raw;
+  if (
+    row?.network !== network ||
+    !blockHeight(latest) ||
+    (evidence && evidence.indexed_tip_block > latest)
+  ) {
     throw new Error('n3index last_indexed_block unavailable');
   }
   return latest;
 }
 
-export async function getNeoN3LatestRequestId(config) {
-  const result = await neoRpcCall(config, 'invokefunction', [
-    config.neo_n3.oracleContract,
-    'getTotalRequests',
-    [],
-  ]);
-  if (String(result?.state || '').toUpperCase() === 'FAULT') {
-    throw new Error(result?.exception || 'Neo N3 getTotalRequests faulted');
+function readInvocationItem(result, method) {
+  if (
+    trimString(result?.state).toUpperCase() !== 'HALT' ||
+    (result?.exception != null && result.exception !== '')
+  ) {
+    throw new Error(result?.exception || `Neo N3 ${method} did not halt`);
   }
-  return Number(decodeNeoItem(result?.stack?.[0], 'base64') || '0');
+  if (!Array.isArray(result.stack) || result.stack.length !== 1)
+    throw new Error(`Neo N3 ${method} invalid stack`);
+  return result.stack[0];
+}
+
+// The checkpoint and the for-loop cursor use JS numbers. An unsafe integer
+// can round down or even make id++ stop advancing. Never synthesize a zero.
+function requestCursorInteger(item) {
+  const raw = item?.value;
+  const value = typeof raw === 'string' && /^(?:0|[1-9][0-9]{0,15})$/.test(raw) ? Number(raw) : raw;
+  if (
+    trimString(item?.type).toLowerCase() !== 'integer' ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  )
+    throw new Error('Neo N3 invalid request cursor integer');
+  return value;
+}
+
+export async function getNeoN3LatestRequestId(config) {
+  return neoRpcCall(
+    config,
+    'invokefunction',
+    [config.neo_n3.oracleContract, 'getTotalRequests', []],
+    (result) => requestCursorInteger(readInvocationItem(result, 'getTotalRequests'))
+  );
 }
 
 export function buildNeoN3RelayRequestId(scope, requestId) {
@@ -440,32 +561,95 @@ function buildNeoN3EventFromNotificationState(eventName, decodedState, meta = {}
 // config.concurrency.
 const IN_BLOCK_APPLOG_CONCURRENCY = 4;
 
+// A failed execution may still have notifications in both the application
+// log and the indexed rows. Never queue them, even if the payload looks valid.
+function executionCommitted(state, source) {
+  const vm = trimString(state).toUpperCase();
+  if (vm === 'FAULT') return false;
+  if (vm !== 'HALT') throw new Error(`${source} missing or unknown execution state`);
+  return true;
+}
+
+function checkScanBlock(block, height) {
+  if (block?.index !== height || !Array.isArray(block.tx))
+    throw new Error('getblock missing or mismatched block');
+  const seen = new Set();
+  for (const tx of block.tx) {
+    const key = strip0x(tx?.txid ?? tx?.hash);
+    if (!key || seen.has(key) || (tx.txid != null && tx.hash != null && strip0x(tx.hash) !== key))
+      throw new Error('getblock invalid transaction identity');
+    seen.add(key);
+  }
+  return block;
+}
+
+function checkScanLog(log, txHash) {
+  if (
+    strip0x(log?.txid) !== strip0x(txHash) ||
+    !Array.isArray(log?.executions) ||
+    !log.executions.length
+  )
+    throw new Error('getapplicationlog missing or mismatched transaction');
+  for (const execution of log.executions) {
+    if (!executionCommitted(execution?.vmstate, 'getapplicationlog')) continue;
+    if (execution.exception != null || !Array.isArray(execution.notifications))
+      throw new Error('getapplicationlog incomplete execution');
+  }
+  return log;
+}
+
+// mapWithConcurrency freezes only its own queue. Cancel the whole read tick
+// on a terminal error, including transports and nested per-block log queues.
+// A retry on the next tick gets a fresh signal. No transaction uses it.
+function scanReadBatch(items, concurrency, read) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  return mapWithConcurrency(items, concurrency, async (item) => {
+    signal.throwIfAborted();
+    try {
+      return await read(item, signal);
+    } catch (error) {
+      controller.abort(error);
+      throw signal.reason;
+    }
+  });
+}
+
 // Scan a single block's transactions for oracle request notifications. Keeps
 // the per-tx getapplicationlog read (the only source of execution
 // notifications on Neo N3 — getblock verbose returns headers + tx bodies, not
 // notifications) and preserves the in-block ordering (tx order, then execution
 // order, then notification index) so the returned slice matches the sequential
 // scan exactly.
-async function scanNeoN3OracleRequestBlock(config, height, targetContract) {
+async function scanNeoN3OracleRequestBlock(config, height, targetContract, signal) {
   const events = [];
-  const block = await neoRpcCall(config, 'getblock', [height, 1]);
-  const transactions = Array.isArray(block?.tx) ? block.tx : [];
+  const block = await neoRpcCall(
+    config,
+    'getblock',
+    [height, 1],
+    (result) => checkScanBlock(result, height),
+    signal
+  );
   // The per-tx getapplicationlog reads are independent, so fetch them under a
   // small bounded concurrency instead of serially (a per-block N+1).
   // mapWithConcurrency preserves input order and rejects on the first error, so
   // the in-block ordering AND the fail-fast cursor safety are both unchanged.
-  const txHashes = transactions
-    .map((transaction) => transaction.txid || transaction.hash)
-    .filter(Boolean);
+  const txHashes = block.tx.map((transaction) => transaction.txid ?? transaction.hash);
   const appLogs = await mapWithConcurrency(txHashes, IN_BLOCK_APPLOG_CONCURRENCY, (txHash) =>
-    neoRpcCall(config, 'getapplicationlog', [txHash])
+    neoRpcCall(
+      config,
+      'getapplicationlog',
+      [txHash],
+      (result) => checkScanLog(result, txHash),
+      signal
+    )
   );
   for (let txIndex = 0; txIndex < txHashes.length; txIndex += 1) {
     const txHash = txHashes[txIndex];
     const appLog = appLogs[txIndex];
-    const executions = Array.isArray(appLog?.executions) ? appLog.executions : [];
-    for (const execution of executions) {
-      const notifications = Array.isArray(execution?.notifications) ? execution.notifications : [];
+    for (const execution of appLog.executions) {
+      if (!executionCommitted(execution.vmstate, 'getapplicationlog')) continue;
+      const notifications = execution.notifications;
       let logIndex = 0;
       for (const notification of notifications) {
         const notificationIndex = logIndex;
@@ -481,7 +665,8 @@ async function scanNeoN3OracleRequestBlock(config, height, targetContract) {
           logIndex: notificationIndex,
           payloadHex: rawNeoPayloadHex(state[eventName === 'MiniAppRequestQueued' ? 6 : 5]),
         });
-        if (event) events.push(event);
+        if (!event) throw new Error('getapplicationlog invalid request notification');
+        events.push(event);
       }
     }
   }
@@ -490,29 +675,115 @@ async function scanNeoN3OracleRequestBlock(config, height, targetContract) {
 
 export async function scanNeoN3OracleRequests(config, fromBlock, toBlock) {
   if (fromBlock > toBlock) return [];
+  if (!blockHeight(fromBlock) || !blockHeight(toBlock)) throw new Error('invalid block interval');
   const targetContract = strip0x(config.neo_n3.oracleContract);
 
   // Batch the per-block scans under bounded concurrency. Results are
   // index-ordered (ascending block height) and each block keeps its internal
-  // ordering, so flattening reproduces the sequential scan exactly. Any FAULT
-  // or transport error still rejects the whole scan (fail-fast) so the block
+  // ordering, so flattening reproduces the sequential scan exactly. Invalid
+  // reads or transport errors fail the whole batch so the block
   // cursor never advances past an unscanned height.
   const heights = [];
   for (let height = fromBlock; height <= toBlock; height += 1) {
     heights.push(height);
   }
-  const perBlockEvents = await mapWithConcurrency(
+  const perBlockEvents = await scanReadBatch(
     heights,
     resolveScanConcurrency(config),
-    (height) => scanNeoN3OracleRequestBlock(config, height, targetContract)
+    (height, signal) => scanNeoN3OracleRequestBlock(config, height, targetContract, signal)
   );
 
   return perBlockEvents.flat();
 }
 
+// Fura accepts at most 200 explicit heights. Pin each page to that closed
+// interval so new blocks cannot push historical requests off the first page.
+const INDEX_HEIGHTS = 200;
+const INDEX_PAGE = 500;
+const INDEX_MAX_OFFSET = 50_000;
+
+function notificationTotal(response, offset, length, previous) {
+  const range = response.headers?.get('content-range');
+  if (range == null) {
+    if (response.status === 206) throw new Error('n3index missing partial page range');
+    return previous;
+  }
+  const match = /^(?:items )?(?:(\d+)-(\d+)|\*)\/(\d+|\*)$/.exec(range.trim());
+  if (
+    !match ||
+    (length === 0
+      ? match[1] != null
+      : Number(match[1]) !== offset || Number(match[2]) !== offset + length - 1)
+  ) {
+    throw new Error('n3index notification page range mismatch');
+  }
+  if (match[3] === '*') {
+    if (response.status === 206 || previous != null)
+      throw new Error('n3index unproven notification total');
+    return previous;
+  }
+  const total = Number(match[3]);
+  if (
+    !Number.isSafeInteger(total) ||
+    total < offset + length ||
+    (previous != null && previous !== total)
+  ) {
+    throw new Error('n3index notification count changed');
+  }
+  return total;
+}
+
+function indexedRequest(row, network, contract, first, last, seen) {
+  const {
+    block_index: height,
+    notification_index: index,
+    execution_index: execution = 0,
+    txid,
+  } = row ?? {};
+  const eventName = trimString(row?.event_name);
+  if (
+    !Number.isSafeInteger(height) ||
+    height < first ||
+    height > last ||
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    !Number.isSafeInteger(execution) ||
+    execution < 0 ||
+    !trimString(txid) ||
+    !NEO_N3_REQUEST_EVENT_NAMES.has(eventName) ||
+    (row.network !== undefined && row.network !== network) ||
+    (row.contract_hash !== undefined && strip0x(row.contract_hash) !== strip0x(contract))
+  ) {
+    throw new Error('n3index unexpected notification identity');
+  }
+  const key = JSON.stringify([txid, execution, index]);
+  if (seen.has(key)) throw new Error('n3index duplicate notification');
+  seen.add(key);
+  if (!executionCommitted(row.vm_state, 'n3index')) return null;
+  const state = Array.isArray(row.state_json?.value)
+    ? row.state_json.value
+    : row.raw_json?.state?.value;
+  if (!Array.isArray(state)) throw new Error('n3index invalid notification state');
+  const event = buildNeoN3EventFromNotificationState(
+    eventName,
+    state.map((entry) => decodeNeoItem(entry, 'base64')),
+    {
+      blockNumber: height,
+      txHash: txid,
+      logIndex: index,
+      payloadHex: rawNeoPayloadHex(state[eventName === 'MiniAppRequestQueued' ? 6 : 5]),
+    }
+  );
+  if (!event) throw new Error('n3index invalid request notification');
+  return event;
+}
+
 export async function scanNeoN3OracleRequestsViaN3Index(config, fromBlock, toBlock) {
   if (fromBlock > toBlock) return [];
-  const network = trimString(config.network) === 'mainnet' ? 'mainnet' : 'testnet';
+  if (![fromBlock, toBlock].every((h) => Number.isInteger(h) && h >= 0 && h <= 0xffffffff)) {
+    throw new Error('n3index invalid block interval');
+  }
+  const network = indexNetwork(config);
   const baseUrl = trimString(config.neo_n3.indexerUrl || 'https://api.n3index.dev/rest/v1').replace(
     /\/$/,
     ''
@@ -520,88 +791,118 @@ export async function scanNeoN3OracleRequestsViaN3Index(config, fromBlock, toBlo
   const url = new URL(`${baseUrl}/contract_notifications`);
   url.searchParams.set('network', `eq.${network}`);
   url.searchParams.set('contract_hash', `eq.${config.neo_n3.oracleContract}`);
-  // Accept both the current kernel event and the legacy oracle event.
   url.searchParams.set('event_name', `in.(${[...NEO_N3_REQUEST_EVENT_NAMES].join(',')})`);
-  url.searchParams.set('order', 'block_index.desc');
-  url.searchParams.set('limit', String(Math.max(config.maxBlocksPerTick * 4, 500)));
+  url.searchParams.set(
+    'order',
+    'block_index.desc,txid.desc,execution_index.asc,notification_index.asc'
+  );
+  url.searchParams.set('limit', String(INDEX_PAGE));
 
-  const response = await fetch(url.toString(), {
-    headers: { accept: 'application/json' },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`n3index oracle request scan failed: ${response.status} ${text}`.trim());
-  }
-
-  const rows = await response.json().catch(() => []);
-  if (!Array.isArray(rows)) return [];
-
-  return rows
-    .filter((row) => {
-      const blockIndex = Number(row?.block_index || 0);
-      return blockIndex >= fromBlock && blockIndex <= toBlock;
-    })
-    .sort((left, right) => {
-      const leftBlock = Number(left?.block_index || 0);
-      const rightBlock = Number(right?.block_index || 0);
-      if (leftBlock !== rightBlock) return leftBlock - rightBlock;
-      return Number(left?.notification_index || 0) - Number(right?.notification_index || 0);
-    })
-    .map((row) => {
-      const state = Array.isArray(row?.state_json?.value)
-        ? row.state_json.value
-        : Array.isArray(row?.raw_json?.state?.value)
-          ? row.raw_json.state.value
-          : [];
-      // n3index serves state_json/raw_json values base64-encoded, mirroring the
-      // node's JSON-RPC notification format.
-      const decodedState = state.map((entry) => decodeNeoItem(entry, 'base64'));
-      const eventName = trimString(row?.event_name);
-      if (!NEO_N3_REQUEST_EVENT_NAMES.has(eventName)) return null;
-      return buildNeoN3EventFromNotificationState(eventName, decodedState, {
-        blockNumber: Number(row?.block_index || 0),
-        txHash: String(row?.txid || ''),
-        logIndex: Number(row?.notification_index || 0),
-        payloadHex: rawNeoPayloadHex(state[eventName === 'MiniAppRequestQueued' ? 6 : 5]),
+  const signal = AbortSignal.timeout(30_000);
+  const events = [];
+  for (let first = fromBlock; first <= toBlock; first += INDEX_HEIGHTS) {
+    const last = Math.min(first + INDEX_HEIGHTS - 1, toBlock);
+    const heights = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    url.searchParams.set('block_index', `in.(${heights.join(',')})`);
+    const seen = new Set();
+    let total;
+    let offset = 0;
+    for (;;) {
+      if (offset > INDEX_MAX_OFFSET) throw new Error('n3index notification offset exceeded');
+      url.searchParams.set('offset', String(offset));
+      const response = await fetch(url.toString(), {
+        headers: { accept: 'application/json', prefer: 'count=exact' },
+        signal,
       });
-    })
-    .filter((event) => event && asEventString(event.requestType));
+      indexEvidence(response, network, last);
+      const rows = await response.json().catch((cause) => {
+        throw new Error('n3index invalid notification JSON', { cause });
+      });
+      if (!Array.isArray(rows) || rows.length > INDEX_PAGE)
+        throw new Error('n3index invalid notification page');
+      total = notificationTotal(response, offset, rows.length, total);
+      for (const row of rows) {
+        const event = indexedRequest(row, network, config.neo_n3.oracleContract, first, last, seen);
+        if (event) events.push(event);
+      }
+      offset += rows.length;
+      if (total != null ? offset === total : rows.length < INDEX_PAGE) {
+        // Older Fura versions silently truncate at 2,000 even for larger sets.
+        if (total == null && offset === 2000)
+          throw new Error('n3index unverified notification count');
+        break;
+      }
+      if (!rows.length) throw new Error('n3index incomplete notification page');
+    }
+  }
+  return events.sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+}
+
+function readRequestRecord(result, requestId) {
+  const item = readInvocationItem(result, 'getRequest');
+  const raw = item?.value;
+  if (
+    !['array', 'struct'].includes(trimString(item?.type).toLowerCase()) ||
+    !Array.isArray(raw) ||
+    raw.length < 12
+  ) {
+    throw new Error('Neo N3 getRequest invalid record');
+  }
+  const kernel = raw.length >= 14;
+  const id = requestCursorInteger(raw[0]);
+  const payloadHex = rawNeoPayloadHex(raw[kernel ? 4 : 2]);
+  const decoded = decodeNeoItem(item, 'base64');
+  const operation = decoded[kernel ? 3 : 1];
+  const created = requestCursorInteger(raw[kernel ? 9 : 7]);
+  const fulfilled = requestCursorInteger(raw[kernel ? 10 : 8]);
+  // GetRequest explicitly represents an absent record as id=0, empty
+  // identifiers/payload and zero timestamps. Never accept another row.
+  if (
+    id === 0 &&
+    operation === '' &&
+    payloadHex === '0x' &&
+    (!kernel || (decoded[1] === '' && decoded[2] === '')) &&
+    created === 0 &&
+    fulfilled === 0
+  )
+    return null;
+  if (id !== requestId) throw new Error('Neo N3 getRequest identity mismatch');
+  if (!asEventString(operation)) throw new Error('Neo N3 getRequest missing operation');
+  // Current KernelRequest.Status is slot 8. Older 14-field records may
+  // carry a callback method here and use the timestamp/outcome instead.
+  if (kernel && (raw.length >= 15 || trimString(raw[8]?.type).toLowerCase() === 'integer')) {
+    const status = requestCursorInteger(raw[8]);
+    if (status > 2) throw new Error('Neo N3 getRequest unknown status');
+    if (status !== 0) return null;
+  }
+  return buildNeoN3EventFromRequestRecord(decoded, requestId, payloadHex);
 }
 
 export async function scanNeoN3OracleRequestsById(config, fromRequestId, toRequestId) {
   if (fromRequestId > toRequestId) return [];
+  if (![fromRequestId, toRequestId].every((n) => Number.isSafeInteger(n) && n > 0))
+    throw new Error('invalid request cursor interval');
 
-  // Batch the per-id getRequest lookups under bounded concurrency. Results are
-  // index-ordered, so the returned events match the sequential scan exactly
-  // (ascending request id); any FAULT or transport error still rejects the whole
-  // scan so the request cursor never advances past an unscanned id.
   const requestIds = [];
   for (let requestId = fromRequestId; requestId <= toRequestId; requestId += 1) {
     requestIds.push(requestId);
   }
-  const events = await mapWithConcurrency(
+  const events = await scanReadBatch(
     requestIds,
     resolveScanConcurrency(config),
-    async (requestId) => {
-      const result = await neoRpcCall(config, 'invokefunction', [
-        config.neo_n3.oracleContract,
-        'getRequest',
-        [{ type: 'Integer', value: String(requestId) }],
-      ]);
-      if (String(result?.state || '').toUpperCase() === 'FAULT') {
-        throw new Error(result?.exception || `Neo N3 getRequest faulted for request ${requestId}`);
-      }
-      const decoded = decodeNeoItem(result?.stack?.[0], 'base64');
-      const payloadIndex = Array.isArray(decoded) && decoded.length >= 14 ? 4 : 2;
-      return buildNeoN3EventFromRequestRecord(
-        decoded,
-        requestId,
-        rawNeoPayloadHex(result?.stack?.[0]?.value?.[payloadIndex])
-      );
-    }
+    (requestId, signal) =>
+      neoRpcCall(
+        config,
+        'invokefunction',
+        [
+          config.neo_n3.oracleContract,
+          'getRequest',
+          [{ type: 'Integer', value: String(requestId) }],
+        ],
+        (result) => readRequestRecord(result, requestId),
+        signal
+      )
   );
-
   return events.filter(Boolean);
 }
 

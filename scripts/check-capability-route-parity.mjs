@@ -9,7 +9,9 @@
  * nothing compared them:
  *
  *   1. workers/nitro-worker/src/capabilities.js - the capability registry. The
- *      published contract: the relayer, the SDK and the docs resolve against it.
+ *      shared contract is checked against the measured host. The historical
+ *      Node worker also implements exactly two transaction routes. Check their
+ *      identities and the opposite invariant: neither may become a host target.
  *   2. workers/nitro-enclave-host/src/routes.rs - the route table of the image
  *      that actually runs (`classify`, the pure classifier `dispatch.rs` feeds).
  *      This is the measured frontier; everything in the JS tree above it is
@@ -22,7 +24,7 @@
  * RUNTIME_BOX_PASSTHROUGH list (deploy/cloudflare/morpheus-edge-gateway/worker.mjs)
  * to the host with the caller's own method, so each has to be a live host route.
  *
- * At HEAD twelve declared capability ids have no host route at all, and five
+ * At the initial audit twelve declared capability ids have no host route at all, and five
  * web proxies reach nothing a caller can use:
  *
  *   - `/compute/functions`, `/neodid/runtime`, `/relay/transaction`: the host
@@ -83,9 +85,9 @@
  * ---------------------
  *   * Web code that calls the host without `proxyToNitro`: apps/web/lib/neodid-did.ts
  *     fetches `${runtimeUrl}/neodid/runtime` and apps/web/lib/neo-control-plane.ts
- *     fetches `${apiBaseUrl}/txproxy/invoke`. Source text cannot tell a host URL from any
- *     other base URL, so those calls are not compared. Both aim at ids this baseline
- *     already records as dead, so closing the ids closes them.
+ *     preflights an explicit compatibility worker for manual recovery. Source text
+ *     cannot tell a host URL from any other base URL. The latter boundary has
+ *     separate request-level regression tests in control-plane-relay.test.ts.
  *   * The edge gateway's other table, `mapToAppBackendPath`, maps edge paths to apps/web
  *     routes rather than to host routes; its targets are not compared with the web tree.
  *   * Methods of declared ids: the registry names none, so an id is judged on its path.
@@ -502,10 +504,9 @@ function readStringLiteral(source, shape, span, where) {
 /**
  * Parse the `CAPABILITIES` array literal: each entry's `id` and its `paths`
  * (`{ match: '/x' }` for an exact route, `{ pattern: /.../ }` for a
- * parameterised one). A pattern route is reported as its literal source text,
- * because the host table is exact-match only and a pattern lane can never be
- * satisfied by a host route, which is the point for `feeds_price_symbol` and
- * `compute_jobs_id`.
+ * parameterised one). The pattern remains its literal source text. Only a
+ * matching typed host classifier can satisfy a pattern. An exact placeholder
+ * or a broad regular expression must never count as a working dynamic lane.
  *
  * The array is walked structurally, so the layout of an entry does not matter
  * (one line or many, `id` first or not, either quote). Every top-level element
@@ -514,25 +515,28 @@ function readStringLiteral(source, shape, span, where) {
  * is what the worker publishes for it.
  */
 export function parseCapabilityRegistry(source, label = REGISTRY_PATH) {
+  return parseRegistry(source, label, 'CAPABILITIES');
+}
+
+function parseRegistry(source, label, name) {
   const shape = maskScript(source);
-  const declaration = /\bconst\s+CAPABILITIES\s*=\s*\[/.exec(shape);
-  if (!declaration) throw new Error(`${label}: the CAPABILITIES array was not found`);
+  const declaration = new RegExp(String.raw`\bconst\s+${name}\s*=\s*\[`).exec(shape);
+  if (!declaration) throw new Error(`${label}: the ${name} array was not found`);
   const open = declaration.index + declaration[0].length - 1;
   const close = matchClose(shape, open);
 
-  const mutation =
-    /\bCAPABILITIES\s*(?:\.\s*(?:push|unshift|splice|fill|copyWithin)\b|\[[^\]]*\]\s*=(?!=))/.exec(
-      shape
-    );
+  const mutation = new RegExp(
+    String.raw`\b${name}\s*(?:\.\s*(?:push|unshift|splice|fill|copyWithin)\b|\[[^\]]*\]\s*=(?!=))`
+  ).exec(shape);
   if (mutation) {
     throw new Error(
-      `${label}: CAPABILITIES is changed after its literal (${JSON.stringify(mutation[0])}); ` +
+      `${label}: ${name} is changed after its literal (${JSON.stringify(mutation[0])}); ` +
         `entries added that way are invisible to this reader`
     );
   }
 
   const capabilities = splitTopLevel(shape, open, close).map((span, index) => {
-    const where = `${label}: CAPABILITIES entry ${index + 1}`;
+    const where = `${label}: ${name} entry ${index + 1}`;
     const [entryOpen, entryClose] = objectBounds(source, shape, span, where);
     const members = readMembers(source, shape, entryOpen, entryClose, where);
     const id = readStringLiteral(source, shape, members.get('id'), `${where}: id`);
@@ -569,6 +573,23 @@ export function parseCapabilityRegistry(source, label = REGISTRY_PATH) {
     }
     const routes = [...exact, ...patterns];
     if (routes.length === 0) throw new Error(`${named} declares no route`);
+    if (name === 'LEGACY_TRANSACTIONS') {
+      const feature = readStringLiteral(source, shape, members.get('featurePath'), named);
+      const actions = members.get('actions');
+      if (id === 'relay_transaction') {
+        if (
+          !actions ||
+          !/^\[\s*(['"])relay_transaction\1\s*,?\s*\]$/.test(source.slice(...actions))
+        ) {
+          throw new Error(`${named}: expected only the legacy relay_transaction action`);
+        }
+      } else if (actions) {
+        throw new Error(`${named}: unexpected legacy action`);
+      }
+      if (routes.length !== 1 || exact[0] !== '/' + feature) {
+        throw new Error(`${named}: expected one exact legacy route matching featurePath`);
+      }
+    }
     return { id, kind: patterns.length > 0 ? 'pattern' : 'exact', routes, exact, patterns };
   });
 
@@ -580,7 +601,7 @@ export function parseCapabilityRegistry(source, label = REGISTRY_PATH) {
   const featurePaths = (shape.slice(open, close).match(/\bfeaturePath\s*:/g) || []).length;
   if (featurePaths !== capabilities.length) {
     throw new Error(
-      `${label}: read ${capabilities.length} capability entries but the CAPABILITIES array names ` +
+      `${label}: read ${capabilities.length} capability entries but the ${name} array names ` +
         `${featurePaths} featurePath keys, so an entry or a key has a shape this reader does not understand`
     );
   }
@@ -591,11 +612,53 @@ export function readDeclaredCapabilities(root) {
   return parseCapabilityRegistry(readFileSync(join(root, REGISTRY_PATH), 'utf8'));
 }
 
+// A closed historical contract, not a second place for unresolved lanes.
+// Missing, additional, renamed or re-exposed routes all fail the gate.
+export function readLegacyTransactions(root) {
+  const source = readFileSync(join(root, REGISTRY_PATH), 'utf8');
+  const legacy = parseRegistry(source, REGISTRY_PATH, 'LEGACY_TRANSACTIONS');
+  const expected = new Map([
+    ['txproxy_invoke', '/txproxy/invoke'],
+    ['relay_transaction', '/relay/transaction'],
+  ]);
+  if (
+    legacy.length !== expected.size ||
+    legacy.some(({ id, exact }) => expected.get(id) !== exact[0])
+  ) {
+    throw new Error('legacy transaction registry differs from the two historical Node routes');
+  }
+  return legacy;
+}
+
 // ---------------------------------------------------------------------------
 // Source 2: the measured host route table
 // ---------------------------------------------------------------------------
 
-const MATCHES_ROUTE = /matches_route\(\s*path\s*,\s*"(\/[^"]*)"\s*\)/g;
+const MATCHES_ROUTE =
+  /\b(matches_route|matches_job_route|matches_price_route)\(\s*path\s*,\s*"(\/[^"]*)"\s*\)/g;
+
+// Keep the dynamic matcher distinct from an exact string containing ":id".
+// Only the audited single-segment grammar and both supported methods qualify.
+function classifiedRoute([, matcher, route], methods) {
+  if (matcher === 'matches_route') return route;
+  if (matcher === 'matches_price_route') {
+    if (route !== '/feeds/price/:symbol') throw new Error('unknown dynamic price route ' + route);
+    if (
+      methods !== undefined &&
+      (!methods || methods.length !== 2 || !methods.includes('GET') || !methods.includes('POST'))
+    )
+      throw new Error('price detail must support GET and POST');
+    return /^\/(?:(?:mainnet|testnet)\/)?feeds\/price\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(?::[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/.toString();
+  }
+  if (route !== '/compute/jobs/:id') throw new Error('unknown dynamic job route ' + route);
+  if (
+    methods !== undefined &&
+    (!methods || methods.length !== 2 || !methods.includes('GET') || !methods.includes('POST'))
+  ) {
+    throw new Error('job detail must support GET and POST');
+  }
+  return /^\/(?:(?:mainnet|testnet)\/)?compute\/jobs\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.toString();
+}
 
 const lineOf = (source, index) => source.slice(0, index).split('\n').length;
 
@@ -669,11 +732,12 @@ function scanClassifyBlock({ code, shape }, from, to, inherited, served, label) 
     if (
       alternatives.length > 1 &&
       alternatives.some((part) => /\bmethod\b/.test(part)) &&
-      alternatives.some((part) => /matches_route/.test(part)) &&
+      alternatives.some((part) => /matches_(?:(?:job|price)_)?route/.test(part)) &&
       !alternatives.every(
         (part) =>
           /\bmethod\b/.test(part) === /\bmethod\b/.test(alternatives[0]) &&
-          /matches_route/.test(part) === /matches_route/.test(alternatives[0])
+          /matches_(?:(?:job|price)_)?route/.test(part) ===
+            /matches_(?:(?:job|price)_)?route/.test(alternatives[0])
       )
     ) {
       throw new Error(
@@ -686,9 +750,10 @@ function scanClassifyBlock({ code, shape }, from, to, inherited, served, label) 
       effective = inherited === null ? own : inherited.filter((method) => own.includes(method));
     }
     for (const match of condition.matchAll(MATCHES_ROUTE)) {
-      const methods = served.get(match[1]) || new Set();
+      const route = classifiedRoute(match, effective);
+      const methods = served.get(route) || new Set();
       for (const method of effective === null ? ['*'] : effective) methods.add(method);
-      served.set(match[1], methods);
+      served.set(route, methods);
     }
     scanClassifyBlock({ code, shape }, open + 1, close, effective, served, label);
     k = close + 1;
@@ -715,7 +780,9 @@ function parseClassify(masked, label) {
   scanClassifyBlock(masked, open + 1, close, null, served, label);
 
   // The independent count: every route literal classify names, wherever it sits.
-  const named = new Set([...code.slice(open, close).matchAll(MATCHES_ROUTE)].map((m) => m[1]));
+  const named = new Set(
+    [...code.slice(open, close).matchAll(MATCHES_ROUTE)].map((m) => classifiedRoute(m))
+  );
   const unattributed = [...named].filter((route) => !served.has(route));
   if (unattributed.length > 0) {
     throw new Error(
@@ -1156,7 +1223,7 @@ const describeProxy = (proxy) => `${proxy.route} -> ${proxy.method} ${proxy.targ
  * no flag for it.
  */
 export function auditRouteParity(
-  { declared, host, proxies, baseline, edge = { passthrough: [] } },
+  { declared, host, proxies, baseline, edge = { passthrough: [] }, legacy = [] },
   options = {}
 ) {
   const today = options.today ?? utcToday();
@@ -1193,6 +1260,21 @@ export function auditRouteParity(
   }
 
   const problems = [...edgeProblems];
+  for (const {
+    id,
+    exact: [route],
+  } of legacy) {
+    if (
+      declared.some((cap) => cap.id === id || cap.routes.includes(route)) ||
+      host.routes.includes(route) ||
+      proxies.some(({ target }) => target === route) ||
+      edge.passthrough.includes(route)
+    ) {
+      problems.push(
+        `legacy Node transaction ${id} (${route}) overlaps the production route contract`
+      );
+    }
+  }
   const idEntries = baseline.dead_capability_ids;
   const proxyEntries = baseline.dead_web_proxies;
 
@@ -1444,6 +1526,7 @@ async function main() {
   const today = utcToday();
 
   let declared;
+  let legacy;
   let host;
   let proxies;
   let edge;
@@ -1451,6 +1534,7 @@ async function main() {
   let before;
   try {
     declared = readDeclaredCapabilities(args.root);
+    legacy = readLegacyTransactions(args.root);
     host = readHostRoutes(args.root);
     proxies = readWebProxyTargets(args.root);
     edge = { passthrough: readEdgePassthrough(args.root) };
@@ -1462,7 +1546,7 @@ async function main() {
     return;
   }
 
-  const problems = auditRouteParity({ declared, host, proxies, baseline, edge }, { today });
+  const problems = auditRouteParity({ declared, host, proxies, baseline, edge, legacy }, { today });
   if (baseline && before) {
     problems.push(...auditBaselineShrink({ base: before, current: baseline, ref: args.base }));
   }
@@ -1487,6 +1571,9 @@ async function main() {
   }
 
   for (const line of describe({ declared, host, proxies, edge }, today)) console.log(line);
+  console.log(
+    `Legacy Node transactions, confined to the compatibility worker: ${legacy.map(({ id }) => id).join(', ')}.`
+  );
   if (args.base !== null) {
     console.log(
       before

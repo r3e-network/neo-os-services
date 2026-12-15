@@ -182,6 +182,7 @@ test('edge gateway serves runtime status from origin health and info probes', as
   assert.equal(payload.catalog.links.catalog, '/api/runtime/catalog');
   assert.equal(payload.runtime.status, 'operational');
   assert.equal(payload.runtime.health.state, 'ok');
+  assert.equal(payload.runtime.health.network, 'testnet');
   assert.equal(payload.runtime.info.appId, 'app-123');
 });
 
@@ -668,6 +669,8 @@ test('edge gateway runtime status probes the deployment network for an unprefixe
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('x-morpheus-network'), 'mainnet');
   const payload = await response.json();
+  assert.equal(payload.runtime.health.network, 'mainnet');
+  assert.equal(payload.runtime.health.ready, true);
   assert.equal(payload.runtime.status, 'operational');
   assert.deepEqual(calls, [
     { path: '/mainnet/api/runtime/health', network: 'mainnet' },
@@ -856,4 +859,273 @@ test('edge gateway still caches a fresh feed quote for its configured ttl', asyn
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'public, max-age=15');
   assert.equal(cachePutCalls, 1);
+});
+
+test('historical transactions stay off both public networks and never forward to a signer', async () => {
+  let forwarded = 0;
+  const limiter = { limit: async () => ({ success: true }) };
+  global.caches = createCaches();
+  global.fetch = async () => {
+    forwarded++;
+    throw new Error('unexpected upstream request');
+  };
+  for (const network of ['testnet', 'mainnet']) {
+    for (const route of ['/relay/transaction', '/txproxy/invoke']) {
+      const response = await worker.fetch(
+        new Request('https://oracle.meshmini.app/' + network + route, {
+          method: 'POST',
+          body: '{}',
+        }),
+        createEnv({ MORPHEUS_RATE_LIMITER: limiter }),
+        createCtx()
+      );
+      assert.equal(response.status, 503);
+      const body = await response.json();
+      assert.equal(body.error, 'runtime_route_unavailable');
+      assert.equal(body.route, route);
+      assert.equal(body.network, network);
+      assert.match(body.message, /No transaction was submitted/);
+      assert.equal(forwarded, 0);
+    }
+  }
+});
+
+// An intentionally non-expiring Cache API. Exercise the worker's own age
+// checks even if the store supplies neither Date nor Age on a cache hit.
+function publicReads(origin) {
+  const items = new Map();
+  const calls = [];
+  const limits = [];
+  const pending = [];
+  global.caches = {
+    default: {
+      async match(key) {
+        return items.get(key.url)?.clone();
+      },
+      async put(key, value) {
+        items.set(key.url, value);
+      },
+    },
+  };
+  global.fetch = async (input) => {
+    const url = new URL(input.url);
+    calls.push(url);
+    return origin(url, input);
+  };
+  const read = async (path, network = 'mainnet', headers) => {
+    const response = await worker.fetch(
+      new Request('https://edge.test' + path, { headers }),
+      createEnv({
+        MORPHEUS_NETWORK: network,
+        MORPHEUS_RATE_LIMITER: {
+          limit: async ({ key }) => {
+            limits.push(key);
+            return { success: true };
+          },
+        },
+      }),
+      { waitUntil: (task) => pending.push(task) }
+    );
+    await Promise.all(pending.splice(0));
+    assert.equal(response.headers.has('x-morpheus-edge-stored-at'), false);
+    return response;
+  };
+  return { read, items, calls, limits };
+}
+
+test('status always uses the route network, preserves the selected view and checks old and new origins', async () => {
+  const { read, calls, items } = publicReads((url) => {
+    const network = url.searchParams.get('network');
+    if (url.searchParams.get('view') === 'details')
+      return new Response(null, {
+        status: 304,
+        headers: { 'x-morpheus-network': network, etag: '"same"' },
+      });
+    return Response.json({ network });
+  });
+  for (const network of ['mainnet', 'testnet']) {
+    const other = network === 'testnet' ? 'mainnet' : 'testnet';
+    const status = await read(
+      '/' + network + '/feeds/status?network=' + other + '&view=status',
+      other
+    );
+    assert.equal((await status.json()).network, network);
+    assert.equal(status.headers.get('x-morpheus-network'), network);
+    assert.equal(calls.at(-1).searchParams.get('view'), 'status');
+    assert.deepEqual(calls.at(-1).searchParams.getAll('network'), [network]);
+    const details = await read('/feeds/status?view=details', network, {
+      'if-none-match': '"same"',
+    });
+    assert.equal(details.status, 304);
+    assert.equal(details.headers.get('x-morpheus-network'), network);
+    assert.equal(details.headers.get('etag'), '"same"');
+  }
+  assert.equal(items.size, 0);
+  for (const response of [
+    Response.json({ network: 'mainnet', configured: [{ price: 8 }] }),
+    Response.json({}, { headers: { 'x-morpheus-network': 'mainnet' } }),
+    new Response(null, { status: 304, headers: { 'x-morpheus-network': 'mainnet' } }),
+  ]) {
+    global.fetch = async () => response;
+    const refusal = await read('/testnet/feeds/status');
+    assert.equal(refusal.status, 503);
+    assert.equal(refusal.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await refusal.json(), {
+      error: 'feed_network_mismatch',
+      requested_network: 'testnet',
+      actual_network: 'mainnet',
+    });
+  }
+});
+
+test('equivalent quote URLs reuse a read while distinct inputs and networks stay separate', async () => {
+  const { read, items, calls, limits } = publicReads((url) =>
+    Response.json(
+      {
+        path: url.pathname,
+        provider: url.searchParams.get('provider'),
+        network: url.searchParams.get('network'),
+      },
+      { headers: { 'cache-control': 'public, max-age=15' } }
+    )
+  );
+  for (const path of [
+    '/mainnet/prices/TWELVEDATA%3ANEO-USD?provider=one',
+    '/feeds/price/TWELVEDATA:NEO-USD?provider=one',
+    '/prices/TWELVEDATA%3aNEO-USD/?network=testnet&provider=one',
+    '/mainnet/feeds/price/TWELVEDATA:NEO-USD?provider=one&network=TESTNET',
+  ]) {
+    const r = await read(path);
+    assert.equal(r.headers.get('x-morpheus-route'), 'feeds-price');
+    assert.deepEqual(await r.json(), {
+      path: '/mainnet/api/feeds/TWELVEDATA:NEO-USD',
+      provider: 'one',
+      network: 'mainnet',
+    });
+  }
+  assert.equal(limits.length, 4, 'every cache hit is still rate limited');
+  assert.equal(calls.length, 1);
+  await read('/prices/TWELVEDATA:NEO-USD?provider=two');
+  await read('/prices/TWELVEDATA:NEO-USD?provider=one&provider_params=invalid');
+  await read('/prices/TWELVEDATA:GAS-USD?provider=one');
+  const switched = await read('/feeds/price/TWELVEDATA:NEO-USD?provider=one', 'testnet');
+  assert.equal((await switched.json()).network, 'testnet');
+  assert.equal(switched.headers.get('x-morpheus-network'), 'testnet');
+  assert.equal(calls.length, 5);
+  for (const headers of [
+    { 'cache-control': 'no-cache' },
+    { 'cache-control': 'no-store' },
+    { range: 'bytes=0-3' },
+    { 'if-none-match': '"same"' },
+  ]) {
+    const r = await read('/prices/TWELVEDATA:NEO-USD?provider=one', 'mainnet', headers);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+  assert.equal(items.size, 5);
+  assert.equal(calls.length, 9);
+  for (const symbol of ['catalog', 'status', 'A/B', 'A%2FB', 'A%253AB', 'A%3FB']) {
+    assert.equal((await read('/prices/' + symbol)).status, 503);
+  }
+  assert.equal(calls.length, 9);
+});
+
+test('quote budgets count down across hits and expire before a fresh quote becomes stale', async (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const path = '/feeds/price/NEO-USD';
+  const { read, calls } = publicReads(() =>
+    now - start < 2000
+      ? Response.json(
+          { status: 'ok', price: 5 },
+          { headers: { 'cache-control': 'public, max-age=2' } }
+        )
+      : Response.json(
+          { status: 'stale' },
+          { headers: { 'cache-control': 'no-store', 'x-morpheus-feed-stale': '1' } }
+        )
+  );
+  assert.equal((await read(path)).headers.get('cache-control'), 'public, max-age=2');
+  now = start + 1000;
+  assert.equal((await read(path)).headers.get('cache-control'), 'public, max-age=1');
+  now = start + 1500;
+  assert.equal((await read(path)).headers.get('cache-control'), 'no-store');
+  assert.equal(calls.length, 1);
+  now = start + 2000;
+  assert.deepEqual(await (await read(path)).json(), { status: 'stale' });
+  assert.deepEqual(await (await read(path)).json(), { status: 'stale' });
+  assert.equal(calls.length, 3);
+});
+
+test('public key metadata respects the Web deadline, network, clock rollback, and origin age', async (t) => {
+  const start = Date.UTC(2026, 7, 19, 1, 2, 3);
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const { read, calls } = publicReads((url) =>
+    Response.json(
+      { network: url.searchParams.get('network') },
+      {
+        headers: {
+          'cache-control': 'public, max-age=60, s-maxage="12"',
+          age: '3',
+          date: new Date(now - 1000).toUTCString(),
+        },
+      }
+    )
+  );
+  const path = '/oracle/public-key';
+  assert.equal((await read(path)).headers.get('cache-control'), 'public, max-age=9');
+  now += 7000;
+  assert.equal((await read(path)).headers.get('cache-control'), 'public, max-age=2');
+  assert.equal(calls.length, 1);
+  now += 2000;
+  await read(path);
+  assert.equal(calls.length, 2);
+  now -= 1;
+  await read(path);
+  assert.equal(calls.length, 3);
+  assert.equal((await (await read(path, 'testnet')).json()).network, 'testnet');
+  assert.equal(calls.length, 4);
+  global.fetch = async () => Response.json({}, { headers: { 'cache-control': 'max-age=300' } });
+  assert.equal((await read(path + '?v=2')).headers.get('cache-control'), 'public, max-age=30');
+});
+
+test('zero, missing, malformed, private and stale budgets are never cached as successful prices', async () => {
+  for (const extra of [
+    {},
+    { 'cache-control': 'max-age=0' },
+    { 'cache-control': 'public, max-age=15, s-maxage=0' },
+    { 'cache-control': 'public, no-cache, max-age=2' },
+    { 'cache-control': 'private, max-age=15' },
+    { 'cache-control': 'max-age=5.5' },
+    { 'cache-control': 'max-age=5', age: '5' },
+    { 'cache-control': 'max-age=15', 'x-morpheus-feed-stale': '1' },
+    { 'cache-control': 'max-age=15', 'x-morpheus-upstream-status': '503' },
+  ]) {
+    const { read, items } = publicReads(() => Response.json({}, { headers: extra }));
+    const response = await read('/prices/NEO-USD');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(items.size, 0);
+  }
+});
+
+test('a broken cache falls back to the origin without failing a fresh response', async () => {
+  const { read, calls } = publicReads(() =>
+    Response.json({ price: 5 }, { headers: { 'cache-control': 'max-age=10' } })
+  );
+  const cache = global.caches.default;
+  global.caches.default = {
+    match: async () => {
+      throw new Error('read unavailable');
+    },
+    put: async () => {
+      throw new Error('write unavailable');
+    },
+  };
+  const path = '/prices/NEO-USD';
+  assert.equal((await (await read(path)).json()).price, 5);
+  global.caches.default = cache;
+  await read(path);
+  await read(path);
+  assert.equal(calls.length, 2);
 });

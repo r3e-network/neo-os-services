@@ -22,25 +22,27 @@ function record(pair: string, timestamp: number) {
 
 let records: ReturnType<typeof record>[] = [];
 
-const fetchOnchainState = vi.fn(async () => ({
+const fetchFeedState = vi.fn(async () => ({
   network: 'testnet',
   generated_at: '2026-06-11T00:00:00.000Z',
   neo_n3: { oracle: null, datafeed: { records }, error: null },
 }));
 
-vi.mock('@/lib/onchain-state', () => ({ fetchOnchainState }));
+vi.mock('@/lib/onchain-state', () => ({ fetchFeedState, feedSourceVersion: () => 'fixture' }));
 
 describe('feeds status builder (on-chain re-home)', () => {
   beforeEach(async () => {
     const { resetFeedsStatusCache } = await import('../lib/feeds-status');
     resetFeedsStatusCache();
-    fetchOnchainState.mockClear();
+    fetchFeedState.mockClear();
     records = [record(SAMPLE, NOW_SEC - 60)];
+    vi.stubEnv('NEXT_PUBLIC_MORPHEUS_NETWORK', 'testnet');
     vi.useFakeTimers();
     vi.setSystemTime(NOW_MS);
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -55,7 +57,7 @@ describe('feeds status builder (on-chain re-home)', () => {
     expect(body.configured).toHaveLength(DEFAULT_FEED_SYMBOLS.length);
     // No per-pair runtime quote fan-out — everything comes from one on-chain read.
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(fetchOnchainState).toHaveBeenCalledTimes(1);
+    expect(fetchFeedState).toHaveBeenCalledTimes(1);
 
     const synced = body.configured.find((entry) => entry.pair === SAMPLE) as Record<string, any>;
     expect(synced.synced).toBe(true);
@@ -142,6 +144,59 @@ describe('feeds status builder (on-chain re-home)', () => {
     expect(first.cache).toBe('miss');
     expect(second.cache).toBe('hit');
     expect(second.body).toBe(first.body);
-    expect(fetchOnchainState).toHaveBeenCalledTimes(1);
+    expect(fetchFeedState).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares one calculation per network, expires it and prefers the newest duplicate', async () => {
+    records.push(record(SAMPLE, NOW_SEC - 50000));
+    const { getFeedsStatusBody } = await import('../lib/feeds-status');
+    const results = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        getFeedsStatusBody({ network: i % 2 ? 'mainnet' : undefined })
+      )
+    );
+    expect(fetchFeedState.mock.calls).toEqual([
+      ['testnet', expect.any(AbortSignal)],
+      ['mainnet', expect.any(AbortSignal)],
+    ]);
+    expect(results.filter((result) => result.cache === 'miss')).toHaveLength(2);
+    expect(results[0].body.fresh_configured_pair_count).toBe(1);
+    expect(results[0].body).not.toBe(results[1].body);
+    vi.advanceTimersByTime(30000);
+    expect((await getFeedsStatusBody()).cache).toBe('miss');
+  });
+
+  it('retries after a failed load', async () => {
+    const { getFeedsStatusBody } = await import('../lib/feeds-status');
+    fetchFeedState.mockRejectedValueOnce(new Error('offline'));
+    await expect(getFeedsStatusBody()).rejects.toThrow('offline');
+    expect((await getFeedsStatusBody()).cache).toBe('miss');
+  });
+
+  it('expires at the first stale second, even with a fractional start and concurrent readers', async () => {
+    vi.setSystemTime(NOW_MS + 950);
+    records = DEFAULT_FEED_SYMBOLS.map((pair) => record(pair, NOW_SEC - 2700));
+    const { getFeedsStatusBody } = await import('../lib/feeds-status');
+    const first = await getFeedsStatusBody();
+    expect(first.body.status).toBe('ok');
+    vi.advanceTimersByTime(49);
+    expect((await getFeedsStatusBody()).cache).toBe('hit');
+    vi.advanceTimersByTime(1);
+    const burst = await Promise.all(Array.from({ length: 40 }, () => getFeedsStatusBody()));
+    expect(burst[0].body.status).toBe('degraded');
+    expect(burst[0].body.fresh_configured_pair_count).toBe(0);
+    expect(burst.filter(({ cache }) => cache === 'miss')).toHaveLength(1);
+    expect(fetchFeedState).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks market hours across midnight UTC', async () => {
+    const sunday = Date.UTC(2026, 7, 16, 23, 59, 59);
+    vi.setSystemTime(sunday);
+    vi.stubEnv('MORPHEUS_FEED_TRADFI_PAIRS', SAMPLE.split(':').pop()!);
+    records = [record(SAMPLE, sunday / 1000 - 7200)];
+    const { getFeedsStatusBody } = await import('../lib/feeds-status');
+    expect((await getFeedsStatusBody()).body.fresh_configured_pair_count).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect((await getFeedsStatusBody()).body.fresh_configured_pair_count).toBe(0);
   });
 });

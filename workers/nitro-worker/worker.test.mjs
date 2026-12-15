@@ -2433,6 +2433,21 @@ test('health endpoint works without auth', async () => {
   assert.equal(body.status, 'ok');
 });
 
+test('legacy transactions remain discoverable but require authentication', async () => {
+  for (const prefix of ['', '/testnet', '/mainnet']) {
+    const health = await handler(new Request('http://local' + prefix + '/health'));
+    const body = await health.json();
+    assert.equal(body.runtime, 'nitro-worker');
+    for (const feature of ['txproxy/invoke', 'relay/transaction']) {
+      assert.ok(body.features.includes(feature));
+      const response = await handler(
+        new Request('http://local' + prefix + '/' + feature, { method: 'POST', body: '{}' })
+      );
+      assert.equal(response.status, 401);
+    }
+  }
+});
+
 test('health endpoint exposes a readiness probe (F4)', async () => {
   __resetHealthReadinessCacheForTests();
   const res = await handler(new Request('http://local/health'));

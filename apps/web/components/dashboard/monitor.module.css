@@ -1,0 +1,207 @@
+.stats,
+.detail {
+  margin: 0;
+  border: 1px solid var(--border-dim);
+  border-radius: 18px;
+  background: var(--bg-panel);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.stats,
+.timing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+.stats {
+  overflow: hidden;
+  background: var(--border-dim);
+  gap: 1px;
+}
+.stats > div {
+  background: var(--bg-panel);
+  padding: 16px;
+}
+.stats dt,
+.stats a,
+.title,
+.metadata > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.stats dt,
+.timing dt,
+.metadata dt,
+.title span {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.stats dt svg {
+  color: #08765a;
+}
+.stats dd,
+.timing dd,
+.metadata dd {
+  margin: 0;
+}
+.stats dd:first-of-type {
+  font-size: 1.07rem;
+  font-weight: 750;
+  margin: 0.5rem 0 0.25rem;
+}
+.stats .observed,
+.stats dd:last-child {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.stats a {
+  color: #4935a8;
+  min-height: 32px;
+}
+.detail {
+  margin: 12px;
+  padding: 15px 17px 3px;
+  border-color: #dedaf8;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #f4f2ff, #f4fbfa);
+}
+.title,
+.metadata > div {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.title > div {
+  display: grid;
+  gap: 0.25rem;
+}
+.title > div:last-child {
+  justify-items: end;
+}
+.title h3,
+.detail p {
+  margin: 0;
+}
+.title h3 {
+  font-size: 1.15rem;
+}
+.title strong {
+  font-size: 1.32rem;
+}
+.title .state {
+  font-weight: 700;
+}
+.title [data-state='Fresh'] {
+  color: #05684a;
+}
+.title [data-state='Stale'],
+.title [data-state='Expired'] {
+  color: #a33827;
+}
+.detail p {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  padding-block: 4px;
+}
+.timing {
+  margin: 10px 0;
+  gap: 10px;
+}
+.timing dd,
+.metadata dd {
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+.detail details {
+  border-top: 1px solid var(--border-dim);
+}
+.detail summary {
+  cursor: pointer;
+  padding: 12px 0;
+  min-height: 44px;
+  font-size: 0.85rem;
+  color: #4935a8;
+  font-weight: 650;
+}
+.metadata {
+  margin: 0 0 12px;
+}
+.metadata > div {
+  padding-block: 3px;
+}
+@media (max-width: 530px) {
+  .stats > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.25rem;
+    padding: 12px 14px;
+  }
+  .stats dd:first-of-type {
+    font-size: 0.95rem;
+    margin: 0;
+  }
+  .stats .observed,
+  .stats dd:last-child {
+    grid-column: 1 / -1;
+  }
+  .title > div:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-direction: row-reverse;
+    gap: 0.65rem;
+  }
+}
+
+.failure {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.failure strong {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+.failure p {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  margin: 0.32rem 0 0;
+}
+.detail .caution {
+  color: #8a4704;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.detail details[open] {
+  padding-bottom: 12px;
+}
+@container (max-width:450px) {
+  .failure {
+    padding: 0.8rem;
+    gap: 0.65rem;
+  }
+  .failure svg {
+    width: 44px;
+    height: 44px;
+  }
+  .detail {
+    margin: 10px;
+    padding: 12px 13px 0;
+  }
+  .title {
+    gap: 0.48rem;
+  }
+  .title strong {
+    font-size: 1.14rem;
+  }
+  .timing {
+    gap: 0.4rem;
+    margin: 0.4rem 0;
+  }
+  .timing dt,
+  .timing dd {
+    line-height: 1.45;
+  }
+}

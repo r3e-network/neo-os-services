@@ -43,7 +43,7 @@ function getHealthState(probe) {
   // degraded flag and reason (e.g. {status:'ok', degraded:true,
   // reason:'runtime_control_plane_disabled'} during a TEE outage), so
   // the status string alone must not certify the runtime as healthy.
-  if (body.degraded === true || readString(body.reason)) {
+  if (('ready' in body && body.ready !== true) || body.degraded === true || readString(body.reason)) {
     return 'degraded';
   }
   if (['degraded', 'warning'].includes(normalizedState)) {
@@ -69,7 +69,13 @@ function summarizeRuntimeInfo(probe) {
 }
 
 function summarizeRuntimeHealth(probe) {
+  // Preserve only what the health probe reported. Configured routing and
+  // static /info metadata do not establish the origin's network or readiness.
+  const body = isPlainObject(probe?.body) ? probe.body : {};
+  const network = typeof body.network === 'string' ? body.network.trim().toLowerCase() : '';
   return {
+    network: network === 'mainnet' || network === 'testnet' ? network : null,
+    ready: typeof body.ready === 'boolean' ? body.ready : null,
     ok: Boolean(probe?.ok),
     statusCode: Number(probe?.status || 0),
     state: getHealthState(probe),

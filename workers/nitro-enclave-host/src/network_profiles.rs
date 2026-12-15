@@ -166,6 +166,10 @@ pub fn select_request(
     let route_path = canonical.strip_suffix('/').unwrap_or(&canonical);
     let target = classify(method, route_path);
     let exact = match target {
+        // classify validated the id. The prefix is already consumed here;
+        // do not accept another network segment in the canonical URL.
+        Target::ComputeJob if route_path.starts_with("/compute/jobs/") => Some(route_path),
+        Target::FeedsPriceSymbol if route_path.starts_with("/feeds/price/") => Some(route_path),
         Target::Health => Some("/health"),
         Target::Attestation => Some("/attestation"),
         Target::Provision => Some("/provision"),

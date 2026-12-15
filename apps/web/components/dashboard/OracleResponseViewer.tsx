@@ -205,7 +205,7 @@ export function OracleResponseViewer({
                 fontFamily: 'var(--font-mono)',
               }}
             >
-              {oracleState?.request_fee_display || '0.01 GAS'}
+              {oracleState?.request_fee_display || 'Unavailable'}
             </div>
           </div>
         </div>
@@ -381,7 +381,7 @@ export function OracleResponseViewer({
               </div>
               <div>
                 <strong style={{ color: 'var(--text-primary)' }}>Fee:</strong>{' '}
-                <code>{oracleState?.request_fee_display || '0.01 GAS'}</code>
+                <code>{oracleState?.request_fee_display || 'Unavailable'}</code>
               </div>
             </div>
           </div>

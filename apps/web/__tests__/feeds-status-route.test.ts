@@ -56,4 +56,21 @@ describe('feeds status route', () => {
     }
     expect(lastStatus).toBe(429);
   });
+
+  it('routes explicit networks and rejects invalid overrides before loading', async () => {
+    const { GET } = await import('../app/api/feeds/status/route');
+    const request = (key: string) =>
+      GET(
+        new Request('https://example.test/api/feeds/status?network=' + key, {
+          headers: { 'x-real-ip': '192.0.2.91' },
+        })
+      );
+    expect((await request('wrong')).status).toBe(400);
+    expect(getFeedsStatusBody).not.toHaveBeenCalled();
+    expect((await request('MAINNET')).status).toBe(200);
+    expect(getFeedsStatusBody).toHaveBeenCalledWith({
+      network: 'mainnet',
+      signal: expect.any(AbortSignal),
+    });
+  });
 });

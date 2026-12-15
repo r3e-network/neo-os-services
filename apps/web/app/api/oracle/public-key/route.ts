@@ -1,6 +1,7 @@
+import { serveRuntimeRequest } from '@/lib/runtime-request';
 import { badRequest } from '@/lib/api-helpers';
-import { getSelectedNetwork, getSelectedNetworkKey, isKnownNetworkKey } from '@/lib/networks';
-import { readNeoN3Contract } from '@/lib/onchain-state';
+import { isKnownNetworkKey } from '@/lib/networks';
+import { fetchOraclePublicInfo } from '@/lib/onchain-state';
 import { trimString } from '@/lib/strings';
 
 // The oracle's confidential-payload encryption key is X25519-HKDF-SHA256-AES-256-GCM.
@@ -19,27 +20,26 @@ function readNetwork(request: Request) {
 // config/networks, whose oracleVerificationPublicKey matches the box /health
 // verifier) — never a stale sibling deployment, or clients would seal to a key the
 // box cannot decrypt.
-export async function GET(request: Request) {
+export function GET(request: Request) {
+  return serveRuntimeRequest(request, () => handleGet(request));
+}
+
+async function handleGet(request: Request) {
   const network = readNetwork(request);
   if (network && !isKnownNetworkKey(network)) {
     return badRequest(`unknown network "${network}"; expected "mainnet" or "testnet"`);
   }
 
-  const selected = getSelectedNetwork(network);
-  const networkKey = getSelectedNetworkKey(network);
-  const oracleHash = trimString(selected.neo_n3?.contracts?.morpheus_oracle);
-
   try {
-    if (!oracleHash) throw new Error('morpheus_oracle contract is not configured for this network');
-
-    const [encKey, algorithm, keyVersion, verifier] = await Promise.all([
-      readNeoN3Contract(network, oracleHash, 'oracleEncryptionPublicKey'),
-      readNeoN3Contract(network, oracleHash, 'oracleEncryptionAlgorithm'),
-      readNeoN3Contract(network, oracleHash, 'oracleEncryptionKeyVersion'),
-      readNeoN3Contract(network, oracleHash, 'oracleVerificationPublicKey'),
-    ]);
-
-    const publicKey = trimString(encKey);
+    const {
+      network: networkKey,
+      contract: oracleHash,
+      publicKey,
+      algorithm,
+      keyVersion,
+      verifier,
+      generated_at,
+    } = await fetchOraclePublicInfo(network, request.signal);
     const source = {
       network: networkKey,
       chain: 'neo_n3',
@@ -63,10 +63,13 @@ export async function GET(request: Request) {
           message: 'oracle encryption public key is not published on the on-chain kernel yet',
           source,
         },
-        { status: 200, headers: { 'cache-control': 'public, max-age=30' } }
+        { status: 200, headers: { 'cache-control': 'no-store' } }
       );
     }
 
+    // A cache hit must not restart the original 30-second client budget.
+    const elapsed = Math.max(0, Date.now() - Date.parse(generated_at));
+    const maxAge = Math.floor((30_000 - elapsed) / 1000);
     return Response.json(
       {
         available: true,
@@ -78,7 +81,10 @@ export async function GET(request: Request) {
         key_source: 'neo_n3_contract',
         source,
       },
-      { status: 200, headers: { 'cache-control': 'public, max-age=30' } }
+      {
+        status: 200,
+        headers: { 'cache-control': maxAge > 0 ? `public, max-age=${maxAge}` : 'no-store' },
+      }
     );
   } catch (error) {
     // RPC/read failure across all candidate nodes — keep the graceful 200 degraded

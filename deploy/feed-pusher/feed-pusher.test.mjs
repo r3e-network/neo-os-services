@@ -367,7 +367,16 @@ test('enclaveDroppedStalePairs is silent when the enclave wrote everything the h
   );
 });
 
-test('planFeedUpdate skips a recent round with an unchanged price', () => {
+test('enclaveDroppedStalePairs includes a missing heartbeat at the exact expiry second', () => {
+  const now = 1_787_436_007;
+  const symbol = 'NEO-USD';
+  const state = { [symbol]: { round: now, price: 2.088, timestamp: now - 1800 } };
+  assert.deepEqual(enclaveDroppedStalePairs(['TWELVEDATA:NEO-USD'], [], state, now, 1800), [
+    { symbol, age_seconds: 1800 },
+  ]);
+});
+
+test('planFeedUpdate skips a recent timestamp with an unchanged price', () => {
   const now = 1_780_000_000;
   const plan = planFeedUpdate({ round: now - 60, price: 100, ts: now - 60 }, 100.05, now, OPTS);
   assert.equal(plan.push, false);
@@ -383,10 +392,50 @@ test('planFeedUpdate pushes when the price moves past the threshold', () => {
   assert.equal(skip.push, false);
 });
 
-test('planFeedUpdate force-refreshes a stale round even when the price is flat', () => {
+test('planFeedUpdate force-refreshes a stale timestamp even when the price is flat', () => {
   const now = 1_780_000_000;
   const plan = planFeedUpdate({ round: now - 1801, price: 100, ts: now - 1801 }, 100, now, OPTS);
   assert.equal(plan.push, true);
+});
+
+test('planFeedUpdate uses the quote timestamp, independent of the round sequence', () => {
+  // The TestNet NEO record has a round much smaller than its Unix timestamp.
+  const ts = 1_787_436_007;
+  for (const round of [0, 1, 1_773_072_653, ts + 1800, ts + 100_000]) {
+    const cur = { round, price: 2.088, ts };
+    for (const age of [0, 60, 1799, 1800, 1801]) {
+      const now = ts + age;
+      const plan = planFeedUpdate(cur, cur.price, now, OPTS);
+      assert.deepEqual(
+        plan,
+        age < 1800
+          ? { push: false, round, ts }
+          : { push: true, round: Math.max(round + 1, now), ts: now },
+        `round=${round} age=${age}`
+      );
+    }
+  }
+});
+
+test('planFeedUpdate never lets a recent round hide a missing timestamp', () => {
+  const now = 1_787_436_007;
+  assert.deepEqual(planFeedUpdate({ round: now, price: 1, ts: 0 }, 1, now, OPTS), {
+    push: true,
+    round: now + 1,
+    ts: now,
+  });
+});
+
+test('planFeedUpdate reports a future timestamp without repeatedly pushing a flat quote', () => {
+  const now = 1_787_436_007;
+  for (const ts of [now + 1, now * 1000]) {
+    assert.deepEqual(planFeedUpdate({ round: 42, price: 1, ts }, 1, now, OPTS), {
+      push: false,
+      round: 42,
+      ts,
+      rejected: 'future_timestamp',
+    });
+  }
 });
 
 test('planFeedUpdate pushes when there is no current record or a zero price', () => {

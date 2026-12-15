@@ -1,101 +1,81 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
+import styles from './document.module.css';
 
-export interface TocItem {
+interface TocItem {
   id: string;
   text: string;
   level: number;
 }
 
-interface TableOfContentsProps {
-  items: TocItem[];
-}
-
-export function TableOfContents({ items }: TableOfContentsProps) {
-  const [activeId, setActiveId] = useState<string>('');
+export function TableOfContents({ children }: { children: ReactNode }) {
+  const article = useRef<HTMLElement>(null);
+  const navId = useId();
+  const [activeId, setActiveId] = useState('');
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<TocItem[] | null>(null);
 
   useEffect(() => {
+    // Read the actual rehype-slug IDs. Re-parsing raw Markdown loses underscores
+    // in function names and mistakes comments inside code blocks for headings.
+    const headings = Array.from(article.current?.querySelectorAll('h2[id],h3[id],h4[id]') ?? []);
+    setItems(
+      headings.map((h) => ({
+        id: h.id,
+        text: h.textContent ?? '',
+        level: Number(h.tagName.slice(1)),
+      }))
+    );
+    if (!headings.length || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
-        });
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActiveId(entry.target.id);
+        }
       },
-      { rootMargin: '0% 0% -80% 0%' }
+      { rootMargin: '-72px 0px -65% 0px' }
     );
-
-    items.forEach((item) => {
-      const element = document.getElementById(item.id);
-      if (element) observer.observe(element);
-    });
-
+    headings.forEach((h) => observer.observe(h));
     return () => observer.disconnect();
-  }, [items]);
-
-  if (!items.length) return null;
+  }, [children]);
 
   return (
-    <div
-      className="toc-container"
-      style={{
-        position: 'sticky',
-        top: '100px',
-        maxHeight: 'calc(100vh - 120px)',
-        overflowY: 'auto',
-        marginLeft: '2.5rem',
-        paddingLeft: '1.25rem',
-        borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
-        width: '220px',
-        display: 'none',
-        flexShrink: 0,
-      }}
-    >
-      <span
-        style={{
-          display: 'block',
-          fontSize: '0.65rem',
-          fontWeight: 800,
-          color: 'var(--text-muted)',
-          textTransform: 'uppercase',
-          letterSpacing: 0,
-          marginBottom: '1rem',
-          fontFamily: 'var(--font-mono)',
-        }}
-      >
-        On this page
-      </span>
-      <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {items.map((item) => (
-          <a
-            key={item.id}
-            href={`#${item.id}`}
-            style={{
-              fontSize: '0.8rem',
-              color: activeId === item.id ? 'var(--neo-green)' : 'var(--text-secondary)',
-              textDecoration: 'none',
-              paddingLeft: `${Math.max(0, (item.level - 2) * 1)}rem`,
-              transition: 'color 0.2s',
-              lineHeight: 1.4,
-              fontWeight: activeId === item.id ? 700 : 400,
-            }}
-            className="hover-link"
+    <div className={styles.layout}>
+      <article className={styles.article} ref={article}>
+        {children}
+      </article>
+      {(items === null || items.length > 0) && (
+        <aside className={'toc-container ' + styles.outline}>
+          <span className={styles.title}>On this page</span>
+          <button
+            type="button"
+            disabled={items === null}
+            aria-expanded={open}
+            aria-controls={navId}
+            onClick={() => setOpen((value) => !value)}
           >
-            {item.text}
-          </a>
-        ))}
-      </nav>
-      <style>{`
- @media (min-width: 1280px) {
- .toc-container {
- display: block !important;
- }
- }
- .toc-container::-webkit-scrollbar { width: 2px; }
- .toc-container::-webkit-scrollbar-thumb { background: var(--border-dim); }
- `}</style>
+            On this page <ChevronDown aria-hidden size={16} />
+          </button>
+          <nav id={navId} aria-label="On this page" data-open={open}>
+            {items?.map((item) => (
+              <a
+                key={item.id}
+                href={'#' + encodeURIComponent(item.id)}
+                aria-current={activeId === item.id ? 'location' : undefined}
+                style={{ paddingLeft: Math.max(0, item.level - 2) * 0.8 + 0.6 + 'rem' }}
+                onClick={() => {
+                  setActiveId(item.id);
+                  setOpen(false);
+                }}
+              >
+                {item.text}
+              </a>
+            ))}
+          </nav>
+        </aside>
+      )}
     </div>
   );
 }

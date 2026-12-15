@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  */
 
 const resolveSupabaseNetwork = vi.fn(() => 'testnet');
-const getServerSupabaseClient = vi.fn(() => null);
+const getServerSupabaseClient = vi.fn<() => unknown>(() => null);
 
 vi.mock('@/lib/server-supabase', () => ({
   getServerSupabaseClient,
@@ -64,7 +64,7 @@ describe('control-plane custody relay wrappers', () => {
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       fetchCalls.push({ url, init });
       return relayResponse({
-        request_id: 'web-relay-1',
+        request_id: JSON.parse(String(init.body)).request_id,
         tx_hash: '0x' + 'ab'.repeat(32),
         vm_state: 'HALT',
         exception: null,
@@ -179,7 +179,7 @@ describe('control-plane custody relay wrappers', () => {
         });
       }
       return relayResponse({
-        request_id: 'web-relay-1',
+        request_id: JSON.parse(String(init.body)).request_id,
         tx_hash: '0x' + 'ab'.repeat(32),
         vm_state: 'HALT',
         exception: null,
@@ -280,6 +280,109 @@ describe('control-plane custody relay wrappers', () => {
     ).rejects.toThrow(/request_id already used/);
   });
 
+  const callback = {
+    network: 'testnet' as const,
+    requestId: '7',
+    success: true,
+    result: '',
+    error: '',
+    verificationSignature: 'ab',
+  };
+  const hash = '0x' + 'ab'.repeat(32);
+
+  it.each([
+    ['empty hash', { tx_hash: '' }],
+    ['short hash', { tx_hash: '0x1234' }],
+    ['non-hex hash', { tx_hash: '0x' + 'zz'.repeat(32) }],
+    ['zero hash', { tx_hash: '0'.repeat(64) }],
+    ['non-string hash', { tx_hash: [hash] }],
+    ['different relay operation', { request_id: 'web-queue-7' }],
+    ['different network', { network: 'mainnet' }],
+    ['different network magic', { network_magic: 860833102 }],
+    ['different chain', { target_chain: 'neo_x' }],
+    ['worker error', { error: 'request_id already used' }],
+    ['negative acknowledgement', { ok: false }],
+    ['explicit failure', { success: false }],
+    ['execution fault', { vm_state: 'FAULT' }],
+    ['ambiguous VM state', { vm_state: 'HALT, FAULT' }],
+    ['execution exception', { exception: 'failed' }],
+    [
+      'conflicting log states',
+      { app_log: { executions: [{ vmstate: 'HALT', VMState: 'FAULT' }] } },
+    ],
+    [
+      'different application log',
+      { app_log: { txid: 'cd'.repeat(32), executions: [{ vmstate: 'HALT' }] } },
+    ],
+    ['missing execution', { app_log: { executions: [] } }],
+    ['later fault', { app_log: { executions: [{ vmstate: 'HALT' }, { VMState: 'FAULT' }] } }],
+    ['log exception', { app_log: { executions: [{ VMState: 'HALT', Exception: 'failed' }] } }],
+  ] as const)('rejects HTTP 200 with %s without trying another runtime', async (_, fields) => {
+    vi.stubEnv('NEXT_PUBLIC_MORPHEUS_RUNTIME_URL', 'https://runtime-backup.test');
+    const mock = vi.fn(async () => relayResponse({ tx_hash: hash, vm_state: 'HALT', ...fields }));
+    vi.stubGlobal('fetch', mock);
+    const { fulfillNeoN3RequestViaBackend } = await import('../lib/neo-control-plane');
+    await expect(fulfillNeoN3RequestViaBackend(callback)).rejects.toThrow(/^worker relay/);
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps hash-only legacy receipts and does not mistake a negative callback payload for a relay error', async () => {
+    const bareHash = hash.slice(2).toUpperCase();
+    vi.stubGlobal('fetch', async () => relayResponse({ tx_hash: bareHash }));
+    const { fulfillNeoN3RequestViaBackend } = await import('../lib/neo-control-plane');
+    await expect(fulfillNeoN3RequestViaBackend({ ...callback, success: false })).resolves.toEqual({
+      tx_hash: bareHash,
+      vm_state: null,
+      exception: null,
+      target_chain: 'neo_n3',
+    });
+  });
+
+  it('accepts matching worker metadata and successful application logs', async () => {
+    const { fulfillNeoN3RequestViaBackend, resolveNeoN3Runtime } =
+      await import('../lib/neo-control-plane');
+    vi.stubGlobal('fetch', async () =>
+      relayResponse({
+        request_id: 'web-fulfill-7',
+        target_chain: 'neo_n3',
+        network: 'testnet',
+        network_magic: String(resolveNeoN3Runtime('testnet').networkMagic),
+        tx_hash: hash,
+        vm_state: 'HALT',
+        app_log: {
+          txid: hash.slice(2).toUpperCase(),
+          executions: [{ VMState: 'HALT', Exception: null }],
+        },
+      })
+    );
+    await expect(fulfillNeoN3RequestViaBackend(callback)).resolves.toMatchObject({
+      tx_hash: hash,
+      vm_state: 'HALT',
+    });
+  });
+
+  it.each([200, 409])(
+    'does not attribute an unrelated HTTP %i receipt to the job',
+    async (status) => {
+      const response = status === 409 ? { error: 'request_id already used' } : { tx_hash: hash };
+      vi.stubGlobal('fetch', async () =>
+        relayResponse({ ...response, request_id: 'web-queue-8' }, status)
+      );
+      const { queueNeoN3AutomationViaBackend } = await import('../lib/neo-control-plane');
+      await expect(
+        queueNeoN3AutomationViaBackend({
+          network: 'testnet',
+          requestId: '7',
+          requester: '0x' + '11'.repeat(20),
+          requestType: 'automation_cron',
+          payloadText: '{}',
+          callbackContract: '0x' + '22'.repeat(20),
+          callbackMethod: 'onCallback',
+        })
+      ).rejects.toThrow(/worker relay returned a different request_id/);
+    }
+  );
+
   it('fails over to the next runtime URL on a retryable status', async () => {
     vi.stubEnv('NEXT_PUBLIC_MORPHEUS_RUNTIME_URL', 'https://runtime-backup.test');
     vi.stubGlobal(
@@ -308,28 +411,176 @@ describe('control-plane custody relay wrappers', () => {
     ]);
   });
 
-  it('never fails over a custody relay in production', async () => {
+  // The original unauthenticated Node health contract predates readiness.
+  const nodeHealth = {
+    status: 'ok',
+    runtime: 'nitro-worker',
+    features: ['relay/transaction', 'txproxy/invoke'],
+  };
+
+  function productionRuntime(health: () => Response, submit?: () => Response) {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('NEXT_PUBLIC_MORPHEUS_RUNTIME_URL', 'https://runtime-backup.test');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        fetchCalls.push({ url, init: {} });
-        return new Response('upstream unavailable', { status: 503 });
-      })
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      fetchCalls.push({ url, init });
+      if (init.method === 'GET') return health();
+      if (!submit) throw new Error('unexpected invocation');
+      return submit();
+    });
+  }
+
+  it.each([
+    ['Rust', () => relayResponse({ ...nodeHealth, runtime: 'morpheus-enclave-server' })],
+    ['no txproxy', () => relayResponse({ ...nodeHealth, features: ['relay/transaction'] })],
+    ['bad features', () => relayResponse({ ...nodeHealth, features: 'txproxy/invoke' })],
+    ['malformed', () => new Response('invalid JSON')],
+    ['unavailable', () => relayResponse(nodeHealth, 503)],
+    ['redirect', () => Response.redirect('https://unrelated.test/health')],
+    [
+      'timeout',
+      () => {
+        throw new Error('runtime.test timeout');
+      },
+    ],
+  ] as const)(
+    'production refuses %s without sending operator intent or credentials',
+    async (_, health) => {
+      productionRuntime(health);
+      const { fulfillNeoN3RequestViaBackend, LegacyTxProxyUnavailable } =
+        await import('../lib/neo-control-plane');
+      await expect(fulfillNeoN3RequestViaBackend(callback)).rejects.toBeInstanceOf(
+        LegacyTxProxyUnavailable
+      );
+      expect(fetchCalls).toHaveLength(1);
+      const [{ url, init }] = fetchCalls;
+      expect(url).toBe('https://runtime.test/health');
+      expect(init).toMatchObject({
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+      });
+      expect(init.headers).toBeUndefined();
+      expect(init.body).toBeUndefined();
+    }
+  );
+
+  it.each([
+    'https://runtime.test/mainnet',
+    'https://runtime.test/?node=bad',
+    'https://user:pass@runtime.test',
+  ])('refuses a contradictory or credential-bearing base before discovery (%s)', async (base) => {
+    vi.stubEnv('MORPHEUS_RUNTIME_URL', base);
+    productionRuntime(() => relayResponse(nodeHealth));
+    const { fulfillNeoN3RequestViaBackend, LegacyTxProxyUnavailable } =
+      await import('../lib/neo-control-plane');
+    await expect(fulfillNeoN3RequestViaBackend(callback)).rejects.toBeInstanceOf(
+      LegacyTxProxyUnavailable
+    );
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it('keeps both manual operations on the configured historical worker without caching discovery', async () => {
+    vi.stubEnv('MORPHEUS_RUNTIME_URL', 'https://runtime.test/testnet/');
+    const tx_hash = '0x' + '12'.repeat(32);
+    productionRuntime(
+      () =>
+        relayResponse(
+          fetchCalls.length === 1
+            ? nodeHealth
+            : {
+                ...nodeHealth,
+                ready: false,
+                readiness: { checks: { feed_fresh: false } },
+              }
+        ),
+      () => relayResponse({ tx_hash })
+    );
+    const { fulfillNeoN3RequestViaBackend, queueNeoN3AutomationViaBackend } =
+      await import('../lib/neo-control-plane');
+    expect((await fulfillNeoN3RequestViaBackend(callback)).tx_hash).toBe(tx_hash);
+    expect(
+      (
+        await queueNeoN3AutomationViaBackend({
+          network: 'testnet',
+          requester: '0x' + '11'.repeat(20),
+          requestType: 'automation_cron',
+          payloadText: '{}',
+          callbackContract: '0x' + '22'.repeat(20),
+          callbackMethod: 'onCallback',
+          requestId: 'manual',
+        })
+      ).tx_hash
+    ).toBe(tx_hash);
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      'https://runtime.test/testnet/health',
+      'https://runtime.test/testnet/txproxy/invoke',
+      'https://runtime.test/testnet/health',
+      'https://runtime.test/testnet/txproxy/invoke',
+    ]);
+    for (const index of [1, 3]) {
+      const { init } = fetchCalls[index];
+      expect(init).toMatchObject({ method: 'POST', redirect: 'error', cache: 'no-store' });
+      expect(new Headers(init.headers).get('authorization')).toBe('Bearer runtime-token');
+      expect(JSON.parse(String(init.body)).method).toBe(
+        index === 1 ? 'fulfillRequest' : 'queueAutomationRequest'
+      );
+    }
+  });
+
+  it('never fails over a custody relay in production', async () => {
+    productionRuntime(
+      () => relayResponse(nodeHealth),
+      () => new Response('upstream unavailable', { status: 503 })
     );
     const { fulfillNeoN3RequestViaBackend } = await import('../lib/neo-control-plane');
+    await expect(fulfillNeoN3RequestViaBackend(callback)).rejects.toThrow(/worker relay failed/i);
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      'https://runtime.test/health',
+      'https://runtime.test/txproxy/invoke',
+    ]);
+  });
 
-    await expect(
-      fulfillNeoN3RequestViaBackend({
-        network: 'testnet',
-        requestId: '8',
-        success: true,
-        result: '',
-        error: '',
-        verificationSignature: 'ab',
-      })
-    ).rejects.toThrow(/worker relay failed/i);
-    expect(fetchCalls.map((call) => call.url)).toEqual(['https://runtime.test/txproxy/invoke']);
+  it('operator routes distinguish missing txproxy from a queued or broadcast transaction', async () => {
+    productionRuntime(() => relayResponse({ status: 'ok', runtime: 'morpheus-enclave-server' }));
+    vi.stubEnv('MORPHEUS_WORKFLOW_API_KEY', 'workflow-test');
+    const callbackRoute =
+      await import('../app/api/internal/control-plane/callback-broadcast/route');
+    const automationRoute =
+      await import('../app/api/internal/control-plane/automation-execute/route');
+    const from = vi.fn().mockReturnThis();
+    getServerSupabaseClient.mockReturnValueOnce({
+      from,
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: async () => ({
+        data: { status: 'active', chain: 'neo_n3', execution_request_type: 'automation_cron' },
+      }),
+    });
+    const request = (key: string) =>
+      new Request('http://local/', {
+        method: 'POST',
+        headers: { 'x-morpheus-workflow-key': key },
+        body: JSON.stringify({
+          target_chain: 'neo_n3',
+          request_id: '8',
+          network: 'testnet',
+          verification_signature: 'ab',
+          automation_id: 'manual',
+        }),
+      });
+    for (const route of [callbackRoute, automationRoute]) {
+      expect((await route.POST(request('runtime-token'))).status).toBe(401);
+      const response = await route.POST(request('workflow-test'));
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: 'manual relay requires a compatible Nitro worker',
+      });
+    }
+    expect(from.mock.calls).toEqual([['morpheus_automation_jobs']]);
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      'https://runtime.test/health',
+      'https://runtime.test/health',
+    ]);
   });
 });

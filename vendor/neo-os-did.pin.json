@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "repository": "https://github.com/r3e-network/neo-os-did.git",
-  "commit": "89da78b8a97a738bb3a2c9cae5d5b2ddaa2ed741",
+  "commit": "84612dd588d1fe26d46ced3024535ff4b01ff22b",
   "files": [
     {
       "source": "runtime/nitro-worker/src/neodid/index.js",
@@ -88,5 +88,11 @@
       "dest": "vendor/neo-os-did/contracts/build/NeoDIDRegistry.manifest.json",
       "sha256": "ab167914648628b97750118fac114387733d48d78beb9d3e5886f0d8d91d40de"
     }
-  ]
+  ],
+  "webResolverPatch": {
+    "dest": "apps/web/lib/neodid-did.ts",
+    "path": "vendor/neo-os-did.web-resolver.patch",
+    "sha256": "ff3b129d9678c6483bd3bb0746bd9fc5b1116b48eca892d67b0b887f9798096b",
+    "appliedSha256": "699a1fa6b58a7e47d2b217cb2ce69053aff97c7a6ffa29b4a65d8d54e6b9cbe4"
+  }
 }

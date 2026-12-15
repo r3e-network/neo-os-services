@@ -21,15 +21,13 @@ const getSelectedNetworkKey = vi.fn((override?: string | null) => override || 't
 vi.mock('@/lib/networks', () => ({ getSelectedNetwork, getSelectedNetworkKey }));
 
 function stubSuccessfulRpc() {
-  // Every invokefunction returns a HALT state with an empty stack item so the
-  // read resolves without faulting; the records read parses an empty array.
-  const fetchMock = vi.fn(
-    async () =>
-      new Response(
-        JSON.stringify({ result: { state: 'HALT', stack: [{ type: 'Array', value: [] }] } }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
-      )
-  );
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    const item =
+      JSON.parse(String(init.body)).params[1] === 'getAllFeedRecords'
+        ? { type: 'Array', value: [] }
+        : { type: 'Integer', value: '0' };
+    return Response.json({ result: { state: 'HALT', stack: [item] } });
+  });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
@@ -42,6 +40,7 @@ describe('onchain state cache', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -57,17 +56,17 @@ describe('onchain state cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(RPC_READS_PER_FETCH);
   });
 
-  it('keys the cache on both network and limit', async () => {
+  it('shares the snapshot across limits but isolates networks', async () => {
     const fetchMock = stubSuccessfulRpc();
     const { fetchOnchainState, resetOnchainStateCache } = await import('@/lib/onchain-state');
     resetOnchainStateCache();
 
     await fetchOnchainState(12, 'testnet');
-    await fetchOnchainState(24, 'testnet'); // different limit -> miss
+    await fetchOnchainState(24, 'testnet'); // different limit -> same RPC snapshot
     await fetchOnchainState(12, 'mainnet'); // different network -> miss
     await fetchOnchainState(12, 'testnet'); // repeat -> hit
 
-    expect(fetchMock).toHaveBeenCalledTimes(RPC_READS_PER_FETCH * 3);
+    expect(fetchMock).toHaveBeenCalledTimes(RPC_READS_PER_FETCH * 2);
   });
 
   it('forces a fresh chain read after resetOnchainStateCache()', async () => {
@@ -80,5 +79,98 @@ describe('onchain state cache', () => {
     await fetchOnchainState(12);
 
     expect(fetchMock).toHaveBeenCalledTimes(RPC_READS_PER_FETCH * 2);
+  });
+
+  it('performs seven reads for 60 concurrent callers and preserves each limit and full count', async () => {
+    const records = Array.from({ length: 205 }, (_, index) => ({
+      type: 'Struct',
+      value: ['NEO-USD', '1', '42', String(index + 1), '', '1'].map((value) => ({
+        type: 'String',
+        value,
+      })),
+    }));
+    const rpc = vi.fn(async (_url, init) => {
+      const item =
+        JSON.parse(init.body).params[1] === 'getAllFeedRecords'
+          ? { type: 'Array', value: records }
+          : { type: 'Integer', value: '0' };
+      return Response.json({ result: { state: 'HALT', stack: [item] } });
+    });
+    vi.stubGlobal('fetch', rpc);
+    const { fetchOnchainState } = await import('@/lib/onchain-state');
+    const limits = [1, 12, 50, 200, 400, NaN];
+    const results = await Promise.all(
+      Array.from({ length: 60 }, (_, i) => fetchOnchainState(limits[i % 6]))
+    );
+    expect(rpc).toHaveBeenCalledTimes(7);
+    for (const [i, result] of results.entries()) {
+      expect(result.neo_n3.datafeed?.records).toHaveLength([1, 12, 50, 200, 200, 12][i % 6]);
+      expect(result.neo_n3.datafeed?.pair_count).toBe(205);
+      expect(result.neo_n3.datafeed?.records[0].timestamp).toBe('205');
+    }
+  });
+
+  it('rejects empty RPC envelopes, coalesces failures, and recovers after two seconds', async () => {
+    vi.useFakeTimers();
+    const rpc = stubSuccessfulRpc();
+    rpc.mockResolvedValueOnce(Response.json({}));
+    const { fetchOnchainState } = await import('@/lib/onchain-state');
+    expect((await fetchOnchainState()).neo_n3.error).toMatch(/Invalid RPC/);
+    expect((await fetchOnchainState(1)).neo_n3.error).toBeTruthy();
+    expect(rpc).toHaveBeenCalledTimes(7);
+    vi.advanceTimersByTime(2000);
+    expect((await fetchOnchainState()).neo_n3.error).toBeNull();
+    vi.advanceTimersByTime(11999);
+    await fetchOnchainState();
+    expect(rpc).toHaveBeenCalledTimes(14);
+    vi.advanceTimersByTime(1);
+    await fetchOnchainState();
+    expect(rpc).toHaveBeenCalledTimes(21);
+  });
+
+  it('does not restore an in-flight entry after a reset', async () => {
+    const rpc = stubSuccessfulRpc();
+    const { fetchOnchainState, resetOnchainStateCache } = await import('@/lib/onchain-state');
+    const old = fetchOnchainState();
+    resetOnchainStateCache();
+    await old;
+    await fetchOnchainState();
+    expect(rpc).toHaveBeenCalledTimes(14);
+  });
+
+  it('cancels all stalled reads on the primary and reserves time for failover', async () => {
+    vi.useFakeTimers();
+    const network = {
+      ...selectedNetwork,
+      neo_n3: { ...selectedNetwork.neo_n3, rpc_urls: ['https://slow.example'] },
+    };
+    getSelectedNetwork.mockReturnValueOnce(network).mockReturnValueOnce(network);
+    const primary: AbortSignal[] = [];
+    const fallback = stubSuccessfulRpc();
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (url !== 'https://slow.example') return fallback(url, init);
+      primary.push(init.signal!);
+      return new Promise(() => {});
+    });
+    const { fetchOnchainState } = await import('@/lib/onchain-state');
+    const result = fetchOnchainState();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(primary).toHaveLength(7);
+    expect(fallback).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await result).neo_n3.error).toBeNull();
+    expect(primary.every((signal) => signal.aborted)).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(7);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('bounds a stalled response body even when fetch ignores abort', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: () => new Promise(() => {}) }));
+    const { fetchOnchainState } = await import('@/lib/onchain-state');
+    const result = fetchOnchainState();
+    await vi.advanceTimersByTimeAsync(8000);
+    expect((await result).neo_n3.error).toMatch(/timed out/);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

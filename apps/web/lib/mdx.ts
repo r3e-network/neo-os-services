@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
+import { publicDocSlugs } from './docs-navigation';
 
 const docsDirectory = path.join(process.cwd(), '../../docs');
+const packagedDocs = new Set(publicDocSlugs());
 
 export function getDocBySlug(slug: string) {
   const realSlug = slug.replace(/\.md$/, '');
@@ -15,7 +17,12 @@ export function getDocBySlug(slug: string) {
     return null;
   }
 
-  const docsRoot = path.resolve(docsDirectory);
+  // Vercel builds from apps/web alone. The published set is also used for
+  // static generation so the source matches the traced production files.
+  // A full checkout can still preview other local articles.
+  const docsRoot = packagedDocs.has(realSlug)
+    ? path.resolve(process.cwd(), 'vendor/monorepo/docs')
+    : path.resolve(docsDirectory);
   const fullPath = path.resolve(docsRoot, `${realSlug}.md`);
 
   // Defense in depth: ensure the resolved path stays inside the docs directory.
@@ -30,5 +37,14 @@ export function getDocBySlug(slug: string) {
   const fileContents = fs.readFileSync(fullPath, 'utf8');
   const { data, content } = matter(fileContents);
 
-  return { slug: realSlug, meta: data, content };
+  // The pinned method spec includes historical gateway examples. Adapt the
+  // displayed origin only, keeping both the source and packaged copy verbatim.
+  const article =
+    realSlug === 'NEODID_DID_METHOD'
+      ? content.replaceAll(
+          'https://oracle.meshmini.app/mainnet/neodid/resolve?',
+          '$SERVICES_ORIGIN/api/neodid/resolve?'
+        )
+      : content;
+  return { slug: realSlug, meta: data, content: article };
 }

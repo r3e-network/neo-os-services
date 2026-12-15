@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { OracleState, WalletSubmitResult } from '@/lib/dashboard-types';
+import { useEffect, useRef, useState } from 'react';
+import type { WalletSubmitResult } from '@/lib/dashboard-types';
 import { invokeMorpheusOracleRequest } from '@/lib/nep21';
 import { resolveBuiltinComputeFunction } from './computeBuiltins';
 import {
@@ -14,22 +14,15 @@ import {
 import { ComputeFunctions } from './ComputeFunctions';
 import { ComputeEditor } from './ComputeEditor';
 import { ComputeOutput } from './ComputeOutput';
+import type { OracleWorkspace } from './useOracleReadiness';
+import { WorkflowHeader } from './WorkflowHeader';
 import { getDashboardNetworkConfig } from './networkSelection';
-import {
-  ORACLE_STATE_LOADING_STATUS,
-  buildNetworkQueryPart,
-  derivePackageReadiness,
-  evaluateOracleStateStatus,
-  getReadinessAccent,
-  readOracleStateFromBody,
-  type RuntimeStatus,
-} from './oracleReadiness';
+import { derivePackageReadiness, getReadinessAccent } from './oracleReadiness';
 
-interface ComputeTabProps {
-  computeFunctions?: unknown;
-  setOutput: (value: string) => void;
+interface ComputeTabProps extends OracleWorkspace {
+  setOutput: (output: string, isPackage?: boolean) => void;
+  clearPackageOutput: () => void;
 }
-
 interface SafeAuthoringPreviewInput {
   selectedFunc: string;
   input: Record<string, unknown>;
@@ -97,10 +90,19 @@ function buildSafeAuthoringPreview({
   };
 }
 
-export function ComputeTab({ computeFunctions: _computeFunctions, setOutput }: ComputeTabProps) {
-  const initialNetworkConfig = getDashboardNetworkConfig();
-  const [selectedNetworkKey, setSelectedNetworkKey] = useState(initialNetworkConfig.networkKey);
-  const selectedNetworkConfig = getDashboardNetworkConfig(selectedNetworkKey);
+export function ComputeTab({
+  network,
+  oracleState,
+  oracleStateStatus,
+  retry,
+  setOutput,
+  clearPackageOutput,
+}: ComputeTabProps) {
+  function invalidatePackage() {
+    clearPackageOutput();
+    setGeneratedPackage(null);
+  }
+  const selectedNetworkConfig = getDashboardNetworkConfig(network);
   const [selectedFunc, setSelectedFunc] = useState<string>('');
   const [computeInput, setComputeInput] = useState('{}');
   const [userCode, setUserCode] = useState(
@@ -115,57 +117,22 @@ export function ComputeTab({ computeFunctions: _computeFunctions, setOutput }: C
     neoN3Snippet: string;
   } | null>(null);
   const [walletCallbackHash, setWalletCallbackHash] = useState(
-    initialNetworkConfig.callbackConsumer
+    selectedNetworkConfig.callbackConsumer
   );
   const [walletCallbackMethod, setWalletCallbackMethod] = useState('onOracleResult');
-  const [oracleState, setOracleState] = useState<OracleState | null>(null);
-  const [oracleStateStatus, setOracleStateStatus] = useState<RuntimeStatus>(
-    ORACLE_STATE_LOADING_STATUS
-  );
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
   const [isWalletSubmitting, setIsWalletSubmitting] = useState(false);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const loadOracleState = useCallback(async (networkKey: string) => {
-    setOracleStateStatus(ORACLE_STATE_LOADING_STATUS);
-    try {
-      const response = await fetch(
-        `/api/onchain/state?limit=20${buildNetworkQueryPart(networkKey, '&')}`
-      );
-      const body = await response.json().catch(() => ({}));
-      const bodyNetworkConfig = getDashboardNetworkConfig(body?.network || networkKey);
-      setSelectedNetworkKey(bodyNetworkConfig.networkKey);
-      setOracleState(readOracleStateFromBody(body));
-      setOracleStateStatus(
-        evaluateOracleStateStatus({
-          responseOk: response.ok,
-          responseStatus: response.status,
-          body,
-          selectedNetworkName: bodyNetworkConfig.name,
-        })
-      );
-    } catch (err) {
-      console.error('Failed to load on-chain compute state', err);
-      setOracleState(null);
-      setOracleStateStatus({
-        level: 'blocked',
-        label: 'On-chain state unavailable',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    const browserNetworkConfig = getDashboardNetworkConfig();
-    setSelectedNetworkKey(browserNetworkConfig.networkKey);
-    setWalletCallbackHash(browserNetworkConfig.callbackConsumer);
-    void loadOracleState(browserNetworkConfig.networkKey);
-    return () => {
+  useEffect(
+    () => () => {
       if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    };
-  }, [loadOracleState]);
+    },
+    []
+  );
 
   function applyComputePreset(name: string) {
+    invalidatePackage();
     setSelectedFunc(name);
     if (name.includes('timestamp')) {
       setUserCode(
@@ -380,7 +347,8 @@ export function ComputeTab({ computeFunctions: _computeFunctions, setOutput }: C
         '>> Submit this payload through the on-chain Oracle contract.',
         '',
         payloadJson,
-      ].join('\n')
+      ].join('\n'),
+      true
     );
   };
 
@@ -411,58 +379,15 @@ export function ComputeTab({ computeFunctions: _computeFunctions, setOutput }: C
     : '';
   const callbackQueryTemplate = buildCallbackQueryTemplate(walletCallbackHash);
   return (
-    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          borderBottom: '1px solid var(--border-dim)',
-          paddingBottom: '1rem',
-        }}
-      >
-        <div>
-          <h2
-            style={{
-              fontSize: '2rem',
-              fontWeight: 900,
-              letterSpacing: 0,
-              marginBottom: '0.5rem',
-            }}
-          >
-            Private Compute
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-            Author JS, builtin, and WASM request packages using the same payload shapes that the
-            live confidential runtime expects.
-          </p>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <div
-            style={{
-              fontSize: '0.65rem',
-              color: 'var(--text-secondary)',
-              fontWeight: 800,
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            ORACLE STATUS
-          </div>
-          <div
-            style={{
-              fontSize: '0.8rem',
-              color: computeStatusAccent,
-              fontWeight: 700,
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            {oracleSubmitReady
-              ? oracleState?.request_fee_display || '0.01 GAS'
-              : oracleStateStatus.label}
-          </div>
-        </div>
-      </div>
-
+    <div className="fade-up workflow-editor" onChangeCapture={invalidatePackage}>
+      <WorkflowHeader
+        title="Private Compute"
+        description="Build a compute request with JavaScript, WASM or a built-in function."
+        state={oracleState}
+        status={oracleStateStatus}
+        accent={computeStatusAccent}
+        retry={retry}
+      />
       {oracleStateStatus.level !== 'ready' && (
         <div
           className="card-industrial"

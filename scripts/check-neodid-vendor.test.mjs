@@ -25,6 +25,8 @@ import { PIN_FILE, REQUIRED_DESTINATIONS, checkNeoDidVendor } from './check-neod
 const GATE = fileURLToPath(new URL('./check-neodid-vendor.mjs', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+const RESOLVER = 'apps/web/lib/neodid-did.ts';
+const PATCH = 'vendor/neo-os-did.web-resolver.patch';
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 // One consumer file placed outside vendor/ and one data file under it.
@@ -112,6 +114,7 @@ function makeRepositoryTree(t) {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = join(base, 'workspace', 'services');
   write(join(root, PIN_FILE), readFileSync(join(REPO_ROOT, PIN_FILE)));
+  write(join(root, PATCH), readFileSync(join(REPO_ROOT, PATCH)));
   const vendor = 'vendor/neo-os-did';
   if (existsSync(join(REPO_ROOT, vendor))) {
     mkdirSync(dirname(join(root, vendor)), { recursive: true });
@@ -350,9 +353,10 @@ test('the checked-in pin rejects drift in every required destination', async (t)
       writeFileSync(file, changed);
       const pin = JSON.parse(readFileSync(join(root, PIN_FILE), 'utf8'));
       const entry = pin.files.find((entry) => entry.dest === dest);
+      const expected = dest === RESOLVER ? pin.webResolverPatch.appliedSha256 : entry.sha256;
       const { problems, summary } = checkNeoDidVendor({ root, env: {} });
       assert.deepEqual(problems, [
-        `NeoDID pin drift: ${dest} expected ${entry.sha256} got ${sha256(changed)}`,
+        `NeoDID pin drift: ${dest} expected ${expected} got ${sha256(changed)}`,
       ]);
       assert.equal(summary.siblingChecked, false);
     });
@@ -393,4 +397,79 @@ test('runs the audit when invoked through a symlink', (t) => {
     result.stderr.includes(`NEOOS_DID_CHECKOUT=${missing} is not a git checkout of neo-os-did`),
     result.stderr
   );
+});
+
+test('requires both resolver digests and the one fixed adjustment path', (t) => {
+  const { root } = makeRepositoryTree(t);
+  const pin = JSON.parse(readFileSync(join(root, PIN_FILE), 'utf8'));
+  const { webResolverPatch: patch } = pin;
+  const upstream = pin.files.find(({ dest }) => dest === RESOLVER);
+  assert.equal(patch.dest, RESOLVER);
+  assert.equal(patch.path, PATCH);
+  assert.notEqual(patch.appliedSha256, upstream.sha256);
+  assert.equal(patch.appliedSha256, sha256(readFileSync(join(root, RESOLVER))));
+  assert.equal(patch.sha256, sha256(readFileSync(join(root, PATCH))));
+  for (const override of [
+    undefined,
+    { ...patch, path: 'elsewhere.patch' },
+    { ...patch, dest: 'apps/web/app/api/neodid/resolve/route.ts' },
+    { ...patch, appliedSha256: 'abc' },
+    { ...patch, sha256: null },
+    { ...patch, skip: true },
+  ]) {
+    writePin(root, { ...pin, webResolverPatch: override });
+    assert.match(checkNeoDidVendor({ root, env: {} }).problems.join(' '), /webResolverPatch/);
+  }
+  upstream.source = 'packages/web/src/other.ts';
+  writePin(root, pin);
+  assert.match(checkNeoDidVendor({ root, env: {} }).problems.join(' '), /webResolverPatch/);
+});
+
+test('a rehashed consumer cannot hide unrecorded changes from offline upstream checks', (t) => {
+  const { root } = makeRepositoryTree(t);
+  const pin = JSON.parse(readFileSync(join(root, PIN_FILE), 'utf8'));
+  const changed = readFileSync(join(root, RESOLVER), 'utf8') + '// unrecorded change\n';
+  writeFileSync(join(root, RESOLVER), changed);
+  pin.webResolverPatch.appliedSha256 = sha256(changed);
+  writePin(root, pin);
+  assert.deepEqual(checkNeoDidVendor({ root, env: {} }).problems, [
+    'NeoDID resolver upstream digest mismatch',
+  ]);
+});
+
+test('missing, symlinked or changed patch files fail even without a sibling', (t) => {
+  const { root } = makeRepositoryTree(t);
+  const file = join(root, PATCH);
+  const original = readFileSync(file);
+  unlinkSync(file);
+  const check = () => checkNeoDidVendor({ root, env: {} }).problems.join(' ');
+  assert.match(check(), /missing or non-regular/);
+  const copy = join(root, 'copy.patch');
+  writeFileSync(copy, original);
+  symlinkSync(copy, file);
+  assert.match(check(), /missing or non-regular/);
+  unlinkSync(file);
+  writeFileSync(file, Buffer.concat([original, Buffer.from('\n')]));
+  assert.match(check(), /patch digest mismatch/);
+});
+
+test('a new patch digest alone cannot introduce offsets, substitutions or other files', (t) => {
+  const { root } = makeRepositoryTree(t);
+  const pin = JSON.parse(readFileSync(join(root, PIN_FILE), 'utf8'));
+  const original = readFileSync(join(root, PATCH), 'utf8');
+  for (const changed of [
+    original.replace('--- a/' + RESOLVER, '--- a/other.ts'),
+    original + original,
+    original.replace(/@@ -\d+/, '@@ -1'),
+    original.replace(/@@ -\d+,\d+/, '@@ -1,999'),
+    original.replace(/^\+( +)/m, '+other$1'),
+    original.replace(/^-( +)/m, '-other$1'),
+  ]) {
+    assert.notEqual(changed, original);
+    writeFileSync(join(root, PATCH), changed);
+    pin.webResolverPatch.sha256 = sha256(changed);
+    writePin(root, pin);
+    const { problems } = checkNeoDidVendor({ root, env: {} });
+    assert.match(problems.join(' '), /resolver (patch replay failed|upstream digest mismatch)/);
+  }
 });

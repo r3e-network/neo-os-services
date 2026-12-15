@@ -2,15 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type {
-  GeneratedRequestPackage,
-  OnchainStateBody,
-  OracleKeyMeta,
-  OracleState,
-  ProviderSummary,
-  WalletSubmitResult,
-} from '@/lib/dashboard-types';
-import { parseOracleKeyMeta } from '@/lib/dashboard-types';
+import type { GeneratedRequestPackage, WalletSubmitResult } from '@/lib/dashboard-types';
 import { encryptJsonWithOraclePublicKey } from '@/lib/browser-encryption';
 import { invokeMorpheusOracleRequest } from '@/lib/nep21';
 import {
@@ -24,253 +16,125 @@ import {
 import { OracleSettings } from './OracleSettings';
 import { OracleRequestForm } from './OracleRequestForm';
 import { OracleResponseViewer } from './OracleResponseViewer';
+import type { OracleWorkspace } from './useOracleReadiness';
+import { WorkflowHeader } from './WorkflowHeader';
 import { getDashboardNetworkConfig } from './networkSelection';
-import {
-  ORACLE_KEY_LOADING_STATUS,
-  ORACLE_STATE_LOADING_STATUS,
-  derivePackageReadiness,
-  evaluateOracleKeyStatus,
-  evaluateOracleStateStatus,
-  getReadinessAccent,
-  readOracleStateFromBody,
-  type RuntimeStatus,
-} from './oracleReadiness';
+import { derivePackageReadiness, getReadinessAccent } from './oracleReadiness';
 
-interface OracleTabProps {
-  providers: ProviderSummary[];
-  setOutput: (output: string) => void;
+interface OracleTabProps extends OracleWorkspace {
+  setOutput: (output: string, isPackage?: boolean) => void;
+  clearPackageOutput: () => void;
 }
-
-function getSelectedNetworkQueryPart(separator: '?' | '&' = '?') {
-  if (typeof window === 'undefined') return '';
-  const network = new URL(window.location.href).searchParams.get('network');
-  return network ? `${separator}network=${encodeURIComponent(network)}` : '';
-}
-
-export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) {
-  const initialNetworkConfig = getDashboardNetworkConfig();
-  const [selectedNetworkKey, setSelectedNetworkKey] = useState(initialNetworkConfig.networkKey);
-  const selectedNetworkConfig = useMemo(
-    () => getDashboardNetworkConfig(selectedNetworkKey),
-    [selectedNetworkKey]
-  );
+export function OracleTab({
+  network,
+  oracleState,
+  oracleStateStatus,
+  retry,
+  oracleKeyMeta,
+  oracleKeyStatus,
+  retryMetadata,
+  setOutput,
+  clearPackageOutput,
+}: OracleTabProps) {
+  function invalidatePackage() {
+    clearPackageOutput();
+    setGeneratedRequest(null);
+  }
+  const selectedNetworkConfig = getDashboardNetworkConfig(network);
   const defaultCallbackHash = selectedNetworkConfig.callbackConsumer;
   const [requestMode, setRequestMode] = useState('provider');
   const [oracleUrl, setOracleUrl] = useState('');
   const [providerSymbol, setProviderSymbol] = useState('TWELVEDATA:NEO-USD');
   const [httpMethod, setHttpMethod] = useState('GET');
   const [oracleEncryptedParams, setOracleEncryptedParams] = useState('');
-  const [oracleConfidentialJson, setOracleConfidentialJson] = useState('{}');
+  const [oracleConfidentialJson, setOracleConfidentialJson] = useState(
+    '{\n "json_path": "price"\n}'
+  );
   const [oracleScript, setOracleScript] = useState('');
   const [oracleScriptRefJson, setOracleScriptRefJson] = useState('');
-  const [oracleJsonPath, setOracleJsonPath] = useState('');
+  const [oracleJsonPath, setOracleJsonPath] = useState('price');
   const [useCustomScript, setUseCustomScript] = useState(false);
   const [oracleTargetChain, setOracleTargetChain] = useState('neo_n3');
   const [walletCallbackHash, setWalletCallbackHash] = useState(
-    initialNetworkConfig.callbackConsumer
+    selectedNetworkConfig.callbackConsumer
   );
   const [walletCallbackMethod, setWalletCallbackMethod] = useState('onOracleResult');
-  const [oracleKeyMeta, setOracleKeyMeta] = useState<OracleKeyMeta | null>(null);
-  const [oracleState, setOracleState] = useState<OracleState | null>(null);
-  const [oracleKeyStatus, setOracleKeyStatus] = useState<RuntimeStatus>(ORACLE_KEY_LOADING_STATUS);
-  const [oracleStateStatus, setOracleStateStatus] = useState<RuntimeStatus>(
-    ORACLE_STATE_LOADING_STATUS
-  );
   const [isEncrypting, setIsEncrypting] = useState(false);
   const [generatedRequest, setGeneratedRequest] = useState<GeneratedRequestPackage | null>(null);
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
   const [isWalletSubmitting, setIsWalletSubmitting] = useState(false);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    const browserNetworkConfig = getDashboardNetworkConfig();
-    setSelectedNetworkKey(browserNetworkConfig.networkKey);
-    setWalletCallbackHash(browserNetworkConfig.callbackConsumer);
-    void loadOracleKey();
-    void loadOracleState();
-  }, []);
-
+  const patchVersion = useRef(0);
+  function invalidatePatch() {
+    patchVersion.current += 1;
+  }
   useEffect(() => {
     return () => {
+      invalidatePatch();
       if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
     };
-  }, []);
+  }, [network]);
 
-  useEffect(() => {
-    if (requestMode === 'provider') {
-      setOracleUrl('');
-      setHttpMethod('GET');
-      setOracleJsonPath('price');
-      if (useCustomScript) {
-        setOracleScript(
-          'function process(data, context, helpers) {\n return Number(data.price) > 0;\n}'
-        );
-      }
-      if (!oracleEncryptedParams.trim()) {
-        setOracleConfidentialJson('{\n "json_path": "price"\n}');
-      }
-      return;
-    }
-
-    setOracleUrl('');
-    setHttpMethod('GET');
-    setOracleJsonPath('');
-    if (useCustomScript) {
-      setOracleScript('');
-    }
-    if (!oracleEncryptedParams.trim()) {
-      setOracleConfidentialJson('{\n "headers": {},\n "json_path": ""\n}');
-    }
-  }, [oracleEncryptedParams, requestMode, useCustomScript]);
+  function changeRequestMode(mode: string) {
+    invalidatePatch();
+    setRequestMode(mode);
+    setOracleJsonPath(mode === 'provider' ? 'price' : '');
+    setOracleConfidentialJson(
+      mode === 'provider'
+        ? '{\n "json_path": "price"\n}'
+        : '{\n "headers": {},\n "json_path": ""\n}'
+    );
+    setOracleEncryptedParams('');
+    setOracleScript('');
+    setOracleScriptRefJson('');
+    setUseCustomScript(false);
+    invalidatePackage();
+  }
 
   function applyOraclePreset(
     preset: 'public_quote' | 'private_api' | 'boolean_check' | 'hidden_builtin'
   ) {
-    if (preset === 'public_quote') {
-      setRequestMode('provider');
-      setProviderSymbol('TWELVEDATA:NEO-USD');
-      setOracleJsonPath('price');
-      setOracleTargetChain('neo_n3');
-      setUseCustomScript(false);
-      setOracleEncryptedParams('');
-      setOracleConfidentialJson('{\n "json_path": "price"\n}');
-      setOutput(
-        `>> Loaded preset: Public Quote\n>> Built-in provider quote request for ${selectedNetworkConfig.name}.`
-      );
-      return;
-    }
-
-    if (preset === 'private_api') {
-      setRequestMode('url');
-      setOracleUrl('');
-      setHttpMethod('GET');
-      setOracleJsonPath('');
-      setOracleTargetChain('neo_n3');
-      setUseCustomScript(false);
-      setOracleEncryptedParams('');
-      setOracleConfidentialJson('{\n "headers": {},\n "json_path": ""\n}');
-      setOutput(
-        '>> Loaded preset: Private API\n>> Encrypt the confidential JSON patch locally before submitting.'
-      );
-      return;
-    }
-
+    const provider = preset === 'public_quote' || preset === 'hidden_builtin';
+    changeRequestMode(provider ? 'provider' : 'url');
+    setOracleUrl('');
+    setHttpMethod('GET');
+    setOracleTargetChain('neo_n3');
+    setProviderSymbol(preset === 'hidden_builtin' ? 'TWELVEDATA:BTC-USD' : 'TWELVEDATA:NEO-USD');
     if (preset === 'boolean_check') {
-      const nextScript = '';
-      setRequestMode('url');
-      setOracleUrl('');
-      setHttpMethod('GET');
-      setOracleJsonPath('');
-      setOracleTargetChain('neo_n3');
       setUseCustomScript(true);
-      setOracleScript(nextScript);
-      setOracleEncryptedParams('');
       setOracleConfidentialJson(
         '{\n "headers": {},\n "json_path": "",\n "script": "",\n "entry_point": "process"\n}'
       );
-      setOutput(
-        '>> Loaded preset: Boolean Check\n>> This pattern returns only a boolean to the callback.'
-      );
-      return;
+    } else if (preset === 'hidden_builtin') {
+      setOracleConfidentialJson('{\n "json_path": "price",\n "target_chain": "neo_n3"\n}');
     }
-
-    setRequestMode('provider');
-    setProviderSymbol('TWELVEDATA:BTC-USD');
-    setOracleJsonPath('price');
-    setOracleTargetChain('neo_n3');
-    setUseCustomScript(false);
-    setOracleEncryptedParams('');
-    setOracleConfidentialJson('{\n "json_path": "price",\n "target_chain": "neo_n3"\n}');
-    setOutput(
-      '>> Loaded preset: Hidden Built-in Params\n>> Encrypt the patch so helper fields stay private.'
-    );
-  }
-
-  async function loadOracleKey() {
-    setOracleKeyStatus(ORACLE_KEY_LOADING_STATUS);
-    try {
-      const response = await fetch(`/api/oracle/public-key${getSelectedNetworkQueryPart('?')}`);
-      const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-      const meta = parseOracleKeyMeta(body);
-      setOracleKeyMeta(meta);
-      setOracleKeyStatus(
-        evaluateOracleKeyStatus({
-          responseOk: response.ok,
-          responseStatus: response.status,
-          body,
-        })
-      );
-    } catch (err) {
-      console.error('Failed to load oracle public key', err);
-      setOracleKeyMeta(null);
-      setOracleKeyStatus({
-        level: 'blocked',
-        label: 'Public key unavailable',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  async function loadOracleState() {
-    setOracleStateStatus(ORACLE_STATE_LOADING_STATUS);
-    try {
-      const response = await fetch(
-        `/api/onchain/state?limit=20${getSelectedNetworkQueryPart('&')}`
-      );
-      const body = (await response.json().catch(() => ({}))) as OnchainStateBody;
-      setSelectedNetworkKey(getDashboardNetworkConfig(body?.network).networkKey);
-      const nextOracleState = readOracleStateFromBody(body);
-      setOracleState(nextOracleState);
-      setOracleStateStatus(
-        evaluateOracleStateStatus({
-          responseOk: response.ok,
-          responseStatus: response.status,
-          body,
-          selectedNetworkName: getDashboardNetworkConfig(body?.network).name,
-        })
-      );
-    } catch (err) {
-      console.error('Failed to load on-chain oracle state', err);
-      setOracleState(null);
-      setOracleStateStatus({
-        level: 'blocked',
-        label: 'On-chain state unavailable',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const messages = {
+      public_quote: `Public Quote · Built-in provider quote for ${selectedNetworkConfig.name}.`,
+      private_api: 'Private API · Encrypt the confidential JSON patch locally before submitting.',
+      boolean_check: 'Boolean Check · Add a script that returns a boolean to the callback.',
+      hidden_builtin: 'Hidden Built-in Params · Encrypt the patch to keep helper fields private.',
+    };
+    setOutput(`>> Loaded preset: ${messages[preset]}`);
   }
 
   async function encryptConfidentialPatch() {
+    if (!oracleKeyMeta?.public_key) return;
+    const version = patchVersion.current;
     setIsEncrypting(true);
     try {
-      let keyMeta: OracleKeyMeta | null = oracleKeyMeta?.public_key ? oracleKeyMeta : null;
-      if (!keyMeta) {
-        const response = await fetch(`/api/oracle/public-key${getSelectedNetworkQueryPart('?')}`);
-        const body = (await response.json()) as Record<string, unknown>;
-        keyMeta = parseOracleKeyMeta(body);
-        setOracleKeyMeta(keyMeta);
-        if (!keyMeta) {
-          setOracleKeyStatus({
-            level: 'blocked',
-            label: 'Public key unavailable',
-            detail:
-              (typeof body.message === 'string' && body.message) ||
-              (typeof body.error === 'string' && body.error) ||
-              `Runtime public key request returned ${response.status}. Encryption is disabled until protected runtime access is available.`,
-          });
-          throw new Error('Public key not available');
-        }
-      }
-
       const ciphertext = await encryptJsonWithOraclePublicKey(
-        keyMeta.public_key,
+        oracleKeyMeta.public_key,
         oracleConfidentialJson
       );
+      if (version !== patchVersion.current) return;
+      invalidatePackage();
       setOracleEncryptedParams(ciphertext);
       setOutput(
         '>> Confidential patch encrypted locally.\n>> Submit the generated payload through the on-chain Oracle contract.\n>> No live worker execution was triggered by this page.'
       );
     } catch (err: unknown) {
+      if (version !== patchVersion.current) return;
       setOutput(`!! Encryption Error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsEncrypting(false);
@@ -294,17 +158,14 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
     if (oracleJsonPath.trim()) {
       payload.json_path = oracleJsonPath.trim();
     }
-    if (useCustomScript && oracleScript.trim()) {
-      try {
-        const parsedScriptRef = oracleScriptRefJson.trim() ? JSON.parse(oracleScriptRefJson) : null;
-        if (parsedScriptRef && typeof parsedScriptRef === 'object') {
-          payload.script_ref = parsedScriptRef;
-        } else {
-          payload.script = oracleScript.trim();
-        }
-      } catch {
-        payload.script = oracleScript.trim();
+    if (useCustomScript && oracleScriptRefJson.trim()) {
+      const scriptRef = JSON.parse(oracleScriptRefJson);
+      if (!scriptRef || typeof scriptRef !== 'object' || Array.isArray(scriptRef)) {
+        throw new Error('Expected a script_ref object');
       }
+      payload.script_ref = scriptRef;
+    } else if (useCustomScript && oracleScript.trim()) {
+      payload.script = oracleScript.trim();
     }
     if (oracleEncryptedParams.trim()) {
       payload.encrypted_params = oracleEncryptedParams.trim();
@@ -315,7 +176,14 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
 
   function generateOnchainPackage() {
     const requestType = requestMode === 'provider' ? 'privacy_oracle' : 'oracle';
-    const payload = buildOraclePayload();
+    let payload: Record<string, unknown>;
+    try {
+      payload = buildOraclePayload();
+    } catch {
+      invalidatePackage();
+      setOutput('!! Enter a valid script_ref JSON object or clear it to use the inline script.');
+      return;
+    }
     const payloadJson = JSON.stringify(payload);
 
     const neoN3Snippet = buildNeoRequestContractCall({
@@ -340,7 +208,8 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
         '>> Submit this payload through the on-chain Oracle contract. Do not call /oracle/smart-fetch directly from user flows.',
         '',
         payloadJson,
-      ].join('\n')
+      ].join('\n'),
+      true
     );
   }
 
@@ -395,9 +264,11 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
   const keySummary = useMemo(
     () => ({
       algorithm: oracleKeyMeta?.algorithm || 'X25519-HKDF-SHA256-AES-256-GCM',
-      source: oracleKeyMeta?.key_source || 'unknown',
+      source:
+        oracleKeyMeta?.key_source ||
+        (oracleKeyStatus.level === 'loading' ? 'Checking…' : 'Unavailable'),
     }),
-    [oracleKeyMeta]
+    [oracleKeyMeta, oracleKeyStatus.level]
   );
 
   const oracleSubmitReady = oracleStateStatus.level === 'ready' && Boolean(oracleState?.contract);
@@ -438,60 +309,18 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
   const callbackQueryTemplate = buildCallbackQueryTemplate(walletCallbackHash);
 
   return (
-    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          borderBottom: '1px solid var(--border-dim)',
-          paddingBottom: '1rem',
-        }}
-      >
-        <div>
-          <h2
-            style={{
-              fontSize: '2rem',
-              fontWeight: 900,
-              letterSpacing: 0,
-              marginBottom: '0.5rem',
-            }}
-          >
-            Oracle Requests
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-            Seal confidential fields locally, then generate the exact on-chain request payload and
-            callback snippets for Neo N3 submission.
-          </p>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <div
-            style={{
-              fontSize: '0.65rem',
-              color: 'var(--text-secondary)',
-              fontWeight: 800,
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            ORACLE STATUS
-          </div>
-          <div
-            style={{
-              fontSize: '0.8rem',
-              color: oracleStatusAccent,
-              fontWeight: 700,
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            {oracleSubmitReady
-              ? oracleState?.request_fee_display || '0.01 GAS'
-              : oracleStateStatus.label}
-          </div>
-        </div>
-      </div>
-
+    <div className="fade-up workflow-editor" onChangeCapture={invalidatePackage}>
+      <WorkflowHeader
+        title="Oracle Requests"
+        description="Build an Oracle request and prepare its Neo N3 callback."
+        state={oracleState}
+        status={oracleStateStatus}
+        accent={oracleStatusAccent}
+        retry={retry}
+      />
       {readinessMessages.length > 0 && (
         <div
+          role="status"
           className="card-industrial"
           style={{ padding: '1.25rem 1.5rem', borderLeft: `4px solid ${readinessAccent}` }}
         >
@@ -503,16 +332,19 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
               >
                 <strong style={{ color: 'var(--text-primary)' }}>{status.label}:</strong>{' '}
                 {status.detail}
+                {status === oracleKeyStatus && status.level === 'blocked' && (
+                  <button type="button" className="workflow-retry" onClick={retryMetadata}>
+                    Retry key
+                  </button>
+                )}
               </p>
             ))}
           </div>
         </div>
       )}
 
-      <div
-        className="card-industrial"
-        style={{ padding: '1.25rem 1.5rem', borderLeft: '4px solid var(--neo-green)' }}
-      >
+      <details className="workflow-notes">
+        <summary>Local encryption and callback setup</summary>
         <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           Local encryption happens in the browser when the protected runtime key is available. The
           generated payload is intended for on-chain submission through{' '}
@@ -524,32 +356,34 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
           . You can also move <code>json_path</code> or <code>script</code> into the encrypted JSON
           if you want those fields hidden from the public transaction.
         </p>
-      </div>
-
-      <div
-        className="card-industrial"
-        style={{ padding: '1.25rem 1.5rem', borderLeft: '4px solid var(--accent-blue)' }}
-      >
         <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           Direct test path: set callback hash to <code>{defaultCallbackHash}</code>, keep callback
           method as <code>onOracleResult</code>, pre-fund the Oracle credit, submit with NEP-21,
           then read back with <code>getCallback(requestId)</code>.
         </p>
-      </div>
+      </details>
 
       <OracleSettings onApplyPreset={applyOraclePreset} />
 
       <OracleRequestForm
         oracleConfidentialJson={oracleConfidentialJson}
-        setOracleConfidentialJson={setOracleConfidentialJson}
+        setOracleConfidentialJson={(value) => {
+          invalidatePatch();
+          setOracleConfidentialJson(value);
+          setOracleEncryptedParams('');
+        }}
         keySummary={keySummary}
         isEncrypting={isEncrypting}
         oracleKeyMeta={oracleKeyMeta}
         oracleEncryptedParams={oracleEncryptedParams}
-        setOracleEncryptedParams={setOracleEncryptedParams}
+        setOracleEncryptedParams={(value) => {
+          invalidatePatch();
+          invalidatePackage();
+          setOracleEncryptedParams(value);
+        }}
         onEncryptPatch={encryptConfidentialPatch}
         requestMode={requestMode}
-        setRequestMode={setRequestMode}
+        setRequestMode={changeRequestMode}
         oracleTargetChain={oracleTargetChain}
         setOracleTargetChain={setOracleTargetChain}
         providerSymbol={providerSymbol}
@@ -565,7 +399,14 @@ export function OracleTab({ providers: _providers, setOutput }: OracleTabProps) 
         walletCallbackMethod={walletCallbackMethod}
         setWalletCallbackMethod={setWalletCallbackMethod}
         useCustomScript={useCustomScript}
-        setUseCustomScript={setUseCustomScript}
+        setUseCustomScript={(enabled) => {
+          setUseCustomScript(enabled);
+          if (enabled && requestMode === 'provider' && !oracleScript && !oracleScriptRefJson) {
+            setOracleScript(
+              'function process(data, context, helpers) {\n return Number(data.price) > 0;\n}'
+            );
+          }
+        }}
         oracleScript={oracleScript}
         setOracleScript={setOracleScript}
         oracleScriptRefJson={oracleScriptRefJson}

@@ -12,7 +12,7 @@
 use serde_json::Value;
 
 use crate::concurrency::{map_with_concurrency, resolve_scan_concurrency};
-use crate::rpc::NeoRpcClient;
+use crate::rpc::{strip_hash_prefix, NeoRpcClient};
 use crate::HttpTransport;
 
 /// Identifier hygiene coercion: JS `asEventString` — non-strings become ''.
@@ -37,43 +37,19 @@ pub enum Encoding {
     Auto,
 }
 
-fn try_decode_utf8(bytes: &[u8]) -> Option<String> {
-    String::from_utf8(bytes.to_vec()).ok()
-}
-
-fn is_printable_text(text: &str) -> bool {
-    text.bytes()
-        .all(|b| matches!(b, 0x09 | 0x0a | 0x0d | 0x20..=0x7e))
-}
-
-fn decode_byte_string_from_hex(raw: &str) -> String {
-    let bytes = hex_bytes(raw);
-    if let Some(text) = try_decode_utf8(&bytes) {
-        if is_printable_text(&text) {
-            return text;
-        }
+fn display_byte_string(mut bytes: Vec<u8>) -> String {
+    // Only a non-printable 20-byte value is displayed as a reversed script
+    // hash. All bytes in the printable range are also valid UTF-8.
+    if bytes.len() == 20
+        && !bytes
+            .iter()
+            .all(|b| matches!(b, 0x09 | 0x0a | 0x0d | 0x20..=0x7e))
+    {
+        bytes.reverse();
+        return format!("0x{}", hex(&bytes));
     }
-    if raw.len() == 40 {
-        let mut reversed = bytes;
-        reversed.reverse();
-        return format!("0x{}", hex(&reversed));
-    }
-    String::from_utf8_lossy(&bytes).to_string()
-}
-
-fn decode_byte_string_from_base64(raw: &str) -> String {
-    let bytes = neo_os_core::base64::decode_lenient(raw);
-    if let Some(text) = try_decode_utf8(&bytes) {
-        if is_printable_text(&text) {
-            return text;
-        }
-    }
-    if bytes.len() == 20 {
-        let mut reversed = bytes.clone();
-        reversed.reverse();
-        return format!("0x{}", hex(&reversed));
-    }
-    String::from_utf8_lossy(&bytes).to_string()
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 fn raw_byte_string_base64(item: Option<&Value>) -> Result<Vec<u8>, String> {
@@ -114,7 +90,13 @@ fn attach_raw_payload(event: &mut NeoN3Event, item: Option<&Value>) -> Result<()
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 15) as usize] as char);
+    }
+    out
 }
 
 fn hex_bytes(text: &str) -> Vec<u8> {
@@ -136,31 +118,33 @@ pub fn decode_neo_item(item: &Value, encoding: Encoding) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_lowercase();
-    let value = object.get("value").cloned().unwrap_or(Value::Null);
+    let value = object.get("value").unwrap_or(&Value::Null);
     match item_type.as_str() {
-        "integer" => Value::String(match &value {
+        "integer" => Value::String(match value {
             Value::Null => "0".to_string(),
             other => js_value_to_string(other),
         }),
-        "string" | "hash160" | "hash256" => Value::String(match &value {
+        "string" | "hash160" | "hash256" => Value::String(match value {
             Value::Null => String::new(),
             other => js_value_to_string(other),
         }),
         "boolean" => Value::Bool(value.as_bool().unwrap_or(false)),
         "bytestring" | "bytearray" => {
-            let raw = value.as_str().unwrap_or("").trim().to_string();
+            let raw = value.as_str().unwrap_or("").trim();
             if raw.is_empty() {
                 return Value::String(String::new());
             }
             let looks_hex = raw.bytes().all(|b| b.is_ascii_hexdigit()) && raw.len() % 2 == 0;
             if encoding == Encoding::Hex || (encoding != Encoding::Base64 && looks_hex) {
                 if looks_hex {
-                    Value::String(decode_byte_string_from_hex(&raw))
+                    Value::String(display_byte_string(hex_bytes(raw)))
                 } else {
-                    Value::String(raw)
+                    Value::String(raw.to_string())
                 }
             } else {
-                Value::String(decode_byte_string_from_base64(&raw))
+                Value::String(display_byte_string(neo_os_core::base64::decode_lenient(
+                    raw,
+                )))
             }
         }
         "array" | "struct" => Value::Array(
@@ -174,7 +158,7 @@ pub fn decode_neo_item(item: &Value, encoding: Encoding) -> Value {
                 })
                 .unwrap_or_default(),
         ),
-        _ => value,
+        _ => value.clone(),
     }
 }
 
@@ -402,88 +386,101 @@ pub fn scan_oracle_request_block<T: HttpTransport>(
     height: u32,
     target_contract: &str,
 ) -> Result<Vec<NeoN3Event>, String> {
-    let block = client
-        .get_block(height)
-        .map_err(|error| error.to_string())?;
-    let transactions = block
-        .get("tx")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let tx_hashes: Vec<String> = transactions
-        .iter()
-        .filter_map(|transaction| {
-            transaction
-                .get("txid")
-                .or_else(|| transaction.get("hash"))
-                .and_then(Value::as_str)
-                .filter(|hash| !hash.is_empty())
-                .map(str::to_string)
-        })
-        .collect();
-
-    let app_logs = map_with_concurrency(&tx_hashes, 4, |tx_hash| {
-        client
-            .get_application_log(tx_hash)
-            .map_err(|error| error.to_string())
-    })?;
-
-    let mut events = Vec::new();
-    for (tx_index, tx_hash) in tx_hashes.iter().enumerate() {
-        let app_log = &app_logs[tx_index];
-        let executions = app_log
-            .get("executions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for execution in &executions {
-            let notifications = execution
-                .get("notifications")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for (notification_index, notification) in notifications.iter().enumerate() {
-                let notification_contract = notification
-                    .get("contract")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if strip0x_lowercase(notification_contract) != strip0x_lowercase(target_contract) {
-                    continue;
-                }
-                let event_name = notification
-                    .get("eventname")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if !is_request_event_name(&event_name) {
-                    continue;
-                }
-                let state: Vec<Value> = notification
-                    .pointer("/state/value")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let decoded_state: Vec<Value> = state
-                    .iter()
-                    .map(|entry| decode_neo_item(entry, Encoding::Base64))
-                    .collect();
-                if let Some(mut event) = build_event_from_notification_state(
-                    &event_name,
-                    &decoded_state,
-                    height as i64,
-                    tx_hash,
-                    Some(notification_index as i64),
-                ) {
-                    let payload_index = if event_name == "MiniAppRequestQueued" {
-                        6
-                    } else {
-                        5
-                    };
-                    attach_raw_payload(&mut event, state.get(payload_index))?;
-                    events.push(event);
+    let tx_hashes = client
+        .call_with("getblock", serde_json::json!([height, 1]), |block| {
+            if let Some(index) = block.get("index") {
+                if index.as_u64() != Some(u64::from(height)) {
+                    return Err("wrong block height".into());
                 }
             }
+            block
+                .get("tx")
+                .and_then(Value::as_array)
+                .ok_or("missing block transaction list")?
+                .iter()
+                .map(|transaction| {
+                    transaction
+                        .get("txid")
+                        .or_else(|| transaction.get("hash"))
+                        .and_then(Value::as_str)
+                        .filter(|hash| !hash.trim().is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| "missing transaction hash".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|error| error.to_string())?;
+
+    // Keep only matching events in the ordered slots. Large VM stacks and
+    // unrelated notifications die with each worker's current transaction.
+    let target = strip_hash_prefix(target_contract);
+    let per_tx = map_with_concurrency(&tx_hashes, 4, |tx_hash| {
+        client
+            .get_application_log_with(tx_hash, |log| {
+                scan_transaction_log(&log, height, tx_hash, target)
+            })
+            .map_err(|error| error.to_string())
+    })?;
+    Ok(per_tx.into_iter().flatten().collect())
+}
+
+fn scan_transaction_log(
+    app_log: &Value,
+    height: u32,
+    tx_hash: &str,
+    target: &str,
+) -> Result<Vec<NeoN3Event>, String> {
+    let mut events = Vec::new();
+    let executions = app_log
+        .get("executions")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+        .ok_or("missing transaction executions")?;
+    for execution in executions {
+        let notifications = execution
+            .get("notifications")
+            .and_then(Value::as_array)
+            .ok_or("missing execution notifications")?;
+        for (notification_index, notification) in notifications.iter().enumerate() {
+            let notification_contract = notification
+                .get("contract")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("missing notification contract")?;
+            if !strip_hash_prefix(notification_contract).eq_ignore_ascii_case(target) {
+                continue;
+            }
+            let event_name = notification
+                .get("eventname")
+                .and_then(Value::as_str)
+                .ok_or("missing notification event name")?
+                .trim();
+            if !is_request_event_name(event_name) {
+                continue;
+            }
+            let state = notification
+                .pointer("/state/value")
+                .and_then(Value::as_array)
+                .ok_or("missing request notification state")?;
+            let decoded_state: Vec<Value> = state
+                .iter()
+                .map(|entry| decode_neo_item(entry, Encoding::Base64))
+                .collect();
+            let mut event = build_event_from_notification_state(
+                event_name,
+                &decoded_state,
+                height as i64,
+                tx_hash,
+                Some(notification_index as i64),
+            )
+            .ok_or("invalid request notification state")?;
+            let payload_index = if event_name == "MiniAppRequestQueued" {
+                6
+            } else {
+                5
+            };
+            attach_raw_payload(&mut event, state.get(payload_index))?;
+            events.push(event);
         }
     }
     Ok(events)
@@ -512,9 +509,95 @@ pub fn scan_oracle_requests<T: HttpTransport>(
     Ok(per_block.into_iter().flatten().collect())
 }
 
-/// scanNeoN3OracleRequestsViaN3Index: REST cursor scan with the same
-/// event-name set, window filter, and (block_index, notification_index)
-/// ordering as the RPC path.
+const INDEX_HEIGHTS: u32 = 200;
+const INDEX_MAX_OFFSET: usize = 50_000;
+
+// Fura returns "items 0-9/10". PostgREST can omit the unit, or use */0
+// for an empty page. Never treat a count mismatch as a finished window.
+fn notification_total(
+    header: Option<&str>,
+    offset: usize,
+    length: usize,
+    previous: Option<usize>,
+) -> Result<Option<usize>, String> {
+    let Some(header) = header else {
+        return Ok(previous);
+    };
+    let range = header
+        .trim()
+        .strip_prefix("items ")
+        .unwrap_or(header.trim());
+    let invalid = || "n3index notification page range mismatch".to_string();
+    let (page, total) = range.split_once('/').ok_or_else(invalid)?;
+    let expected = if length == 0 {
+        "*".to_owned()
+    } else {
+        format!("{}-{}", offset, offset + length - 1)
+    };
+    if page != expected {
+        return Err(invalid());
+    }
+    if total == "*" {
+        return Ok(previous);
+    }
+    let total = total.parse::<usize>().map_err(|_| invalid())?;
+    if total < offset + length || previous.is_some_and(|old| old != total) {
+        return Err("n3index notification count changed".into());
+    }
+    Ok(Some(total))
+}
+
+#[derive(serde::Deserialize)]
+struct IndexedNotification {
+    block_index: u32,
+    txid: String,
+    notification_index: u32,
+    #[serde(default)]
+    execution_index: u32,
+    event_name: String,
+    network: Option<String>,
+    contract_hash: Option<String>,
+    #[serde(default)]
+    state_json: Value,
+    #[serde(default)]
+    raw_json: Value,
+}
+
+impl IndexedNotification {
+    fn decode(&self) -> Result<NeoN3Event, String> {
+        let state = self
+            .state_json
+            .get("value")
+            .and_then(Value::as_array)
+            .or_else(|| {
+                self.raw_json
+                    .pointer("/state/value")
+                    .and_then(Value::as_array)
+            })
+            .ok_or("n3index invalid notification state")?;
+        let decoded: Vec<_> = state
+            .iter()
+            .map(|item| decode_neo_item(item, Encoding::Base64))
+            .collect();
+        let name = self.event_name.trim();
+        let mut event = build_event_from_notification_state(
+            name,
+            &decoded,
+            self.block_index.into(),
+            &self.txid,
+            Some(self.notification_index.into()),
+        )
+        .ok_or("n3index invalid request notification")?;
+        attach_raw_payload(
+            &mut event,
+            state.get(if name == "MiniAppRequestQueued" { 6 } else { 5 }),
+        )?;
+        Ok(event)
+    }
+}
+
+/// Pin every page to a closed set of at most 200 heights, the Fura filter
+/// limit. An incomplete page must fail the whole scan before cursor advance.
 pub fn scan_oracle_requests_via_n3index<T: HttpTransport>(
     transport: &T,
     indexer_url: &str,
@@ -527,70 +610,86 @@ pub fn scan_oracle_requests_via_n3index<T: HttpTransport>(
     if from_block > to_block {
         return Ok(Vec::new());
     }
-    let base = indexer_url.trim_end_matches('/');
-    let event_names = "MiniAppRequestQueued,OracleRequested";
-    let url = format!(
-        "{base}/contract_notifications?network=eq.{network}&contract_hash=eq.{oracle_contract}&event_name=in.({event_names})&order=block_index.desc&limit={}",
-        max_results.max(500)
-    );
-    let (status, body) = transport.get(&url).map_err(|error| error.to_string())?;
-    if status != 200 {
-        return Err(format!(
-            "n3index oracle request scan failed: {status} {body}"
-        ));
-    }
-    let rows: Vec<Value> = serde_json::from_str(&body).unwrap_or_default();
-
-    let mut events: Vec<Option<NeoN3Event>> = rows
-        .iter()
-        .filter(|row| {
-            let block_index = row.get("block_index").and_then(Value::as_u64).unwrap_or(0);
-            block_index >= from_block as u64 && block_index <= to_block as u64
-        })
-        .map(|row| {
-            let state = row
-                .pointer("/state_json/value")
-                .or_else(|| row.pointer("/raw_json/state/value"))
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let decoded_state: Vec<Value> = state
-                .iter()
-                .map(|entry| decode_neo_item(entry, Encoding::Base64))
-                .collect();
-            let event_name = row
-                .get("event_name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            let mut event = build_event_from_notification_state(
-                event_name,
-                &decoded_state,
-                row.get("block_index").and_then(Value::as_i64).unwrap_or(0),
-                row.get("txid").and_then(Value::as_str).unwrap_or(""),
-                row.get("notification_index").and_then(Value::as_i64),
-            );
-            if let Some(event) = event.as_mut() {
-                let payload_index = if event_name == "MiniAppRequestQueued" {
-                    6
-                } else {
-                    5
-                };
-                attach_raw_payload(event, state.get(payload_index))?;
+    let limit = max_results.clamp(500, 1000);
+    let mut base = url::Url::parse(&format!(
+        "{}/contract_notifications",
+        indexer_url.trim_end_matches('/')
+    ))
+    .map_err(|_| "n3index invalid indexer URL")?;
+    base.query_pairs_mut()
+        .append_pair("network", &format!("eq.{network}"))
+        .append_pair("contract_hash", &format!("eq.{oracle_contract}"))
+        .append_pair("event_name", "in.(MiniAppRequestQueued,OracleRequested)")
+        .append_pair(
+            "order",
+            "block_index.desc,txid.desc,execution_index.asc,notification_index.asc",
+        )
+        .append_pair("limit", &limit.to_string());
+    let target = strip0x_lowercase(oracle_contract);
+    let mut events = Vec::new();
+    for first in (from_block..=to_block).step_by(INDEX_HEIGHTS as usize) {
+        let last = first.saturating_add(INDEX_HEIGHTS - 1).min(to_block);
+        let indexes = (first..=last)
+            .map(|h| h.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut window = base.clone();
+        window
+            .query_pairs_mut()
+            .append_pair("block_index", &format!("in.({indexes})"));
+        let mut offset = 0_usize;
+        let mut total = None;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            if offset > INDEX_MAX_OFFSET {
+                return Err("n3index notification offset exceeded".into());
             }
-            Ok(event)
-        })
-        .collect::<Result<Vec<Option<NeoN3Event>>, String>>()?;
-
-    // (block_index, notification_index) ascending.
-    events.sort_by(|left, right| match (&left, &right) {
-        (Some(left), Some(right)) => left
-            .block_number
-            .cmp(&right.block_number)
-            .then(left.log_index.cmp(&right.log_index)),
-        _ => std::cmp::Ordering::Equal,
-    });
-    Ok(events.into_iter().flatten().collect())
+            let mut page = window.clone();
+            page.query_pairs_mut()
+                .append_pair("offset", &offset.to_string());
+            let (status, body, range) = transport.get_counted_page(page.as_str())?;
+            if !matches!(status, 200 | 206) {
+                return Err(format!("n3index oracle request scan failed: {status}"));
+            }
+            let rows: Vec<IndexedNotification> = serde_json::from_str(&body)
+                .map_err(|err| format!("n3index invalid notification JSON: {err}"))?;
+            let length = rows.len();
+            if length > limit {
+                return Err("n3index oversized notification page".into());
+            }
+            total = notification_total(range.as_deref(), offset, length, total)?;
+            for row in rows {
+                if !(first..=last).contains(&row.block_index)
+                    || row.txid.trim().is_empty()
+                    || row.network.as_deref().is_some_and(|net| net != network)
+                    || row
+                        .contract_hash
+                        .as_deref()
+                        .is_some_and(|hash| strip0x_lowercase(hash) != target)
+                {
+                    return Err("n3index unexpected notification identity".into());
+                }
+                let event = row.decode()?;
+                if !seen.insert((row.txid, row.execution_index, row.notification_index)) {
+                    return Err("n3index duplicate notification".into());
+                }
+                events.push(event);
+            }
+            offset += length;
+            if total.map_or(length < limit, |count| offset == count) {
+                // A legacy capped prefix at 2,000 without a total is ambiguous.
+                if total.is_none() && offset == 2000 {
+                    return Err("n3index unverified notification count".into());
+                }
+                break;
+            }
+            if length == 0 {
+                return Err("n3index incomplete notification page".into());
+            }
+        }
+    }
+    events.sort_by_key(|event| (event.block_number, event.log_index));
+    Ok(events)
 }
 
 /// scanNeoN3OracleRequestsById: per-id `getRequest` lookups under bounded
@@ -630,15 +729,18 @@ pub fn scan_oracle_requests_by_id<T: HttpTransport>(
                 exception.to_string()
             });
         }
-        let stack = result
+        let Some(first) = result
             .get("stack")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let first = stack.first().cloned().unwrap_or(Value::Null);
-        let decoded = decode_neo_item(&first, Encoding::Base64);
-        let decoded_array = decoded.as_array().cloned().unwrap_or_default();
-        let mut event = build_event_from_request_record(&decoded_array, &request_id.to_string());
+            .and_then(|s| s.first())
+        else {
+            return Ok(None);
+        };
+        let decoded = decode_neo_item(first, Encoding::Base64);
+        let Some(decoded_array) = decoded.as_array() else {
+            return Ok(None);
+        };
+        let mut event = build_event_from_request_record(decoded_array, &request_id.to_string());
         if let Some(event) = event.as_mut() {
             let raw_fields = first.get("value").and_then(Value::as_array);
             let payload_index = if decoded_array.len() >= 14 { 4 } else { 2 };
@@ -676,16 +778,12 @@ pub fn get_latest_request_id<T: HttpTransport>(
             exception.to_string()
         });
     }
-    let stack = result
+    let first = result
         .get("stack")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let first = stack
-        .first()
-        .cloned()
+        .and_then(|s| s.first())
         .ok_or_else(|| "Neo N3 getTotalRequests returned an empty stack".to_string())?;
-    let decoded = decode_neo_item(&first, Encoding::Base64);
+    let decoded = decode_neo_item(first, Encoding::Base64);
     let text = decoded
         .as_str()
         .ok_or_else(|| "Neo N3 getTotalRequests returned a non-string value".to_string())?;
@@ -702,12 +800,7 @@ pub fn get_latest_block<T: HttpTransport>(client: &NeoRpcClient<T>) -> Result<u3
 }
 
 fn strip0x_lowercase(value: &str) -> String {
-    let trimmed = value.trim();
-    trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed)
-        .to_lowercase()
+    strip_hash_prefix(value).to_lowercase()
 }
 
 /// encodeUtf8ByteArrayParamValue: UTF-8 → base64, for request payloads.
@@ -933,6 +1026,34 @@ mod tests {
         }
         let noncanonical = serde_json::json!({"type":"ByteString","value":"/w"});
         assert!(attach_raw_payload(&mut empty.clone(), Some(&noncanonical)).is_err());
+    }
+
+    #[test]
+    fn raw_hex_and_byte_string_display_match_both_notification_encodings() {
+        let all: Vec<u8> = (0..=u8::MAX).collect();
+        assert_eq!(hex(&all), hex::encode(&all));
+        for raw in [
+            &all[..],
+            &all[..19],
+            &all[..20],
+            &all[..21],
+            b"\t123456789abcdefg\r\n~",
+            "東京".as_bytes(),
+            b"\xff\xfe\xfd",
+        ] {
+            let expected = if raw == &all[..20] {
+                "0x131211100f0e0d0c0b0a09080706050403020100".to_owned()
+            } else {
+                String::from_utf8_lossy(raw).into_owned()
+            };
+            for (encoding, value) in [
+                (Encoding::Base64, neo_os_core::base64::encode_standard(raw)),
+                (Encoding::Hex, hex::encode(raw)),
+            ] {
+                let item = serde_json::json!({"type":"ByteString","value":value});
+                assert_eq!(decode_neo_item(&item, encoding), expected);
+            }
+        }
     }
 
     #[test]

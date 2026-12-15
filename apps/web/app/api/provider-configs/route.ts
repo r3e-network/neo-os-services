@@ -64,62 +64,79 @@ export async function GET(request: Request) {
   }
   const network = requestedNetwork.network;
 
-  // SECURITY (S12): the caller must be the project owner (JWT) or an operator
-  // holding the provider_config admin key — a bare admin key no longer reads
-  // every project's configuration with no project-level isolation.
-  const access = await authorizeProjectAccess(request, projectSlug, network, 'provider_config');
-  if (!access.ok) {
-    await recordOperationLog({
+  const headers = { 'cache-control': 'private, no-store' };
+  const log = (httpStatus: number, responsePayload: Record<string, unknown>, error?: string) =>
+    recordOperationLog({
       route: '/api/provider-configs',
       method: 'GET',
       category: 'provider_config',
       requestPayload: { project_slug: projectSlug, network },
-      responsePayload: { error: 'unauthorized' },
-      httpStatus: 401,
-      error: 'unauthorized',
+      responsePayload,
+      httpStatus,
+      error,
     });
+  const fail = async (status: number, error: string) => {
+    await log(status, { error }, error);
+    return status === 499
+      ? new Response(null, { status, headers })
+      : Response.json({ error }, { status, headers });
+  };
+  const closed = () => fail(499, 'Client disconnected');
+  if (request.signal.aborted) return closed();
+
+  // Only an owner or provider_config operator may read this project's configs.
+  const access = await authorizeProjectAccess(request, projectSlug, network, 'provider_config');
+  if (!access.ok) {
+    await log(access.response.status, { error: 'unauthorized' }, 'unauthorized');
     return access.response;
   }
+  if (request.signal.aborted) return closed();
   const { projectId, supabase } = access;
 
-  const { data, error } = await supabase
+  // This signal belongs to the private read, never to a shared project
+  // lookup, an audit write or another request's provider configuration.
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+  const query = supabase
     .from('morpheus_provider_configs')
     .select('provider_id, enabled, config, created_at, updated_at')
     .eq('project_id', projectId)
     .eq('network', network)
-    .order('provider_id');
-
-  if (error) {
-    await recordOperationLog({
-      route: '/api/provider-configs',
-      method: 'GET',
-      category: 'provider_config',
-      requestPayload: { project_slug: projectSlug, network },
-      responsePayload: { error: error.message },
-      httpStatus: 500,
-      error: error.message,
-    });
-    return badRequest(error.message, 500);
+    .order('provider_id')
+    .abortSignal(signal);
+  let result;
+  try {
+    result = await query;
+    signal.throwIfAborted();
+  } catch (error) {
+    if (request.signal.aborted) return closed();
+    if (signal.aborted) return fail(504, 'Provider configuration read timed out');
+    throw error;
   }
-  const configs = (data || []).map((entry: Record<string, unknown>) => ({
+  if (result.error) return fail(500, result.error.message);
+  // PostgREST can normalize an empty upstream response to data: null
+  // without an error. Only an actual array can establish an empty project.
+  if (
+    !Array.isArray(result.data) ||
+    !result.data.every(
+      (entry) =>
+        isPlainObject(entry) &&
+        typeof entry.provider_id === 'string' &&
+        typeof entry.enabled === 'boolean' &&
+        isPlainObject(entry.config)
+    )
+  ) {
+    return fail(502, 'Invalid provider configuration response');
+  }
+  const configs = result.data.map((entry: Record<string, unknown>) => ({
     ...entry,
     config: isPlainObject(entry.config) ? maskConfigForDisplay(entry.config) : entry.config,
   }));
-  const body = { project_slug: projectSlug, network, configs };
-  await recordOperationLog({
-    route: '/api/provider-configs',
-    method: 'GET',
-    category: 'provider_config',
-    requestPayload: { project_slug: projectSlug, network },
-    // Never log the config blobs — only which providers are configured.
-    responsePayload: {
-      project_slug: projectSlug,
-      network,
-      configs: summarizeConfigsForLog(configs),
-    },
-    httpStatus: 200,
+  await log(200, {
+    project_slug: projectSlug,
+    network,
+    configs: summarizeConfigsForLog(configs),
   });
-  return Response.json(body);
+  return Response.json({ project_slug: projectSlug, network, configs }, { headers });
 }
 
 export async function POST(request: Request) {

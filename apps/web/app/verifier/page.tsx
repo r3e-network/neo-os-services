@@ -1,30 +1,18 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle2, ClipboardList, FileSearch, ShieldCheck } from 'lucide-react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { ClipboardList, FileSearch, ShieldCheck, FileText } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyStateArt } from '@/components/illustrations';
-
-async function requestJSON(path: string, body?: Record<string, unknown>) {
-  const response = await fetch(path, {
-    method: body ? 'POST' : 'GET',
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
-  const text = await response.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { raw: text, status: response.status };
-  }
-}
-
-function isValidLookupHash(value: string): boolean {
-  return /^0x[0-9a-fA-F]{64}$/.test(value.trim());
-}
+import { getSelectedNetworkKey, type NetworkKey } from '@/lib/networks';
+import {
+  isValidLookupHash,
+  lookupAttestation,
+  runVerification,
+} from '@/lib/attestation-verifier-client';
+import styles from './verifier.module.css';
 
 /** What /api/attestation/verify says about the enclave image behind a document. */
 interface MeasurementReport {
@@ -52,129 +40,166 @@ function readMeasurement(body: unknown): MeasurementReport | null {
   };
 }
 
-function VerifierPageClient() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const initialLookupHash = searchParams.get('attestation_hash') || '';
+function VerifierSelection() {
+  const search = useSearchParams();
+  const network = getSelectedNetworkKey(search.get('network'));
+  const hash = search.get('attestation_hash')?.trim() || '';
+  // A different URL selection owns a fresh form, including during Back/Forward.
+  return (
+    <VerifierPageClient key={network + ':' + hash} network={network} initialLookupHash={hash} />
+  );
+}
+
+function VerifierPageClient({
+  network,
+  initialLookupHash,
+}: {
+  network: NetworkKey;
+  initialLookupHash: string;
+}) {
   const [attestationJson, setAttestationJson] = useState('{}');
-  const [expectedPayloadJson, setExpectedPayloadJson] = useState('{}');
+  const [expectedPayloadJson, setExpectedPayloadJson] = useState('');
   const [expectedOutputHash, setExpectedOutputHash] = useState('');
   const [expectedAttestationHash, setExpectedAttestationHash] = useState('');
   const [expectedComposeHash, setExpectedComposeHash] = useState('');
   const [expectedAppId, setExpectedAppId] = useState('');
   const [expectedInstanceId, setExpectedInstanceId] = useState('');
   const [result, setResult] = useState<string>('');
-  const [measurement, setMeasurement] = useState<MeasurementReport | null>(null);
+  const [report, setReport] = useState<Record<string, unknown> | null>(null);
+  const measurement = readMeasurement(report);
   const [isVerifying, setIsVerifying] = useState(false);
   const [lookupHash, setLookupHash] = useState(initialLookupHash);
-  const [isLookingUp, setIsLookuping] = useState(false);
+  const [isLookingUp, setIsLookingUp] = useState(Boolean(initialLookupHash));
+  const [status, setStatus] = useState('');
+  const [attempt, retry] = useState(0);
+  const manualRequest = useRef<AbortController | null>(null);
+  const busy = isLookingUp || isVerifying;
+  const loadingSelection = isLookingUp && lookupHash.trim() === initialLookupHash;
+  const networkLabel = network === 'mainnet' ? 'Mainnet' : 'Testnet';
 
-  const normalizedLookupHash = useMemo(() => lookupHash.trim(), [lookupHash]);
-
-  const runVerification = useCallback(
-    async (params: {
-      attestation: unknown;
-      expectedPayload?: unknown;
-      expectedOutputHash?: string;
-      expectedAttestationHash?: string;
-      expectedComposeHash?: string;
-      expectedAppId?: string;
-      expectedInstanceId?: string;
-    }) => {
-      const body = await requestJSON('/api/attestation/verify', {
-        envelope: params.attestation,
-        attestation: params.attestation,
-        expected_payload: params.expectedPayload,
-        expected_output_hash: params.expectedOutputHash || undefined,
-        expected_attestation_hash: params.expectedAttestationHash || undefined,
-        expected_onchain_attestation_hash: params.expectedAttestationHash || undefined,
-        expected_compose_hash: params.expectedComposeHash || undefined,
-        expected_app_id: params.expectedAppId || undefined,
-        expected_instance_id: params.expectedInstanceId || undefined,
-      });
-      return body;
-    },
-    []
-  );
-
-  const lookupAttestation = useCallback(
-    async (hash: string, updateUrl = true) => {
-      const value = hash.trim();
-      if (!value) return;
-      setMeasurement(null);
-      if (!isValidLookupHash(value)) {
-        setExpectedAttestationHash(value);
-        setResult(
-          JSON.stringify(
-            {
-              error: 'Invalid attestation hash',
-              detail: 'Use a 0x-prefixed 32-byte hash before lookup.',
-            },
-            null,
-            2
-          )
-        );
-        return;
-      }
-
-      if (updateUrl) {
-        router.replace(`/verifier?attestation_hash=${encodeURIComponent(value)}`);
-      }
-
-      setIsLookuping(true);
-      try {
-        const body = await requestJSON(
-          `/api/attestation/lookup?attestation_hash=${encodeURIComponent(value)}`
-        );
-        if ((body as { error?: string }).error && !(body as { found?: boolean }).found) {
-          setResult(JSON.stringify(body, null, 2));
-          return;
-        }
-
-        const verifierInput =
-          (body as { verifier_input?: Record<string, unknown> | null }).verifier_input || null;
-        if (!verifierInput) {
-          setExpectedAttestationHash(value);
-          setResult(JSON.stringify(body, null, 2));
-          return;
-        }
-
-        setAttestationJson(
-          JSON.stringify(verifierInput.envelope || verifierInput.attestation || {}, null, 2)
-        );
-        setExpectedOutputHash(String(verifierInput.expected_output_hash || ''));
-        setExpectedAttestationHash(String(verifierInput.expected_attestation_hash || value));
-        setExpectedComposeHash(String(verifierInput.expected_compose_hash || ''));
-        setExpectedAppId(String(verifierInput.expected_app_id || ''));
-        setExpectedInstanceId(String(verifierInput.expected_instance_id || ''));
-
-        const verification = await runVerification({
-          attestation: verifierInput.envelope || verifierInput.attestation || {},
-          expectedOutputHash: String(verifierInput.expected_output_hash || ''),
-          expectedAttestationHash: String(verifierInput.expected_attestation_hash || value),
-          expectedComposeHash: String(verifierInput.expected_compose_hash || ''),
-          expectedAppId: String(verifierInput.expected_app_id || ''),
-          expectedInstanceId: String(verifierInput.expected_instance_id || ''),
-        });
-
-        setMeasurement(readMeasurement(verification));
-        setResult(JSON.stringify({ lookup: body, verification }, null, 2));
-      } catch (error) {
-        setResult(
-          JSON.stringify({ error: error instanceof Error ? error.message : String(error) }, null, 2)
-        );
-      } finally {
-        setIsLookuping(false);
-      }
-    },
-    [router, runVerification]
-  );
+  useEffect(() => () => manualRequest.current?.abort(), []);
 
   useEffect(() => {
     if (!initialLookupHash) return;
-    setLookupHash(initialLookupHash);
-    void lookupAttestation(initialLookupHash, false);
-  }, [initialLookupHash, lookupAttestation]);
+    const request = new AbortController();
+    const { signal } = request;
+    async function run() {
+      // Let a discarded StrictMode mount cancel before dispatch.
+      await Promise.resolve();
+      if (signal.aborted) return;
+      setIsLookingUp(true);
+      setReport(null);
+      setStatus('Searching recent records…');
+      setResult('');
+      setAttestationJson('{}');
+      setExpectedPayloadJson('');
+      setExpectedOutputHash('');
+      setExpectedAttestationHash(isValidLookupHash(initialLookupHash) ? initialLookupHash : '');
+      setExpectedComposeHash('');
+      setExpectedAppId('');
+      setExpectedInstanceId('');
+      try {
+        const { data, input, message } = await lookupAttestation(
+          initialLookupHash,
+          network,
+          signal
+        );
+        if (signal.aborted) return;
+        if (!input) {
+          setStatus(message);
+          setResult(JSON.stringify(data, null, 2));
+          return;
+        }
+        setAttestationJson(JSON.stringify(input.attestation, null, 2));
+        setExpectedOutputHash(input.expectedOutputHash);
+        setExpectedAttestationHash(input.expectedAttestationHash);
+        setExpectedComposeHash(input.expectedComposeHash);
+        setExpectedAppId(input.expectedAppId);
+        setExpectedInstanceId(input.expectedInstanceId);
+        setStatus(message + ' Verifying…');
+        const verification = await runVerification(input, signal);
+        if (signal.aborted) return;
+        setStatus(message);
+        setReport(verification);
+        setResult(JSON.stringify({ lookup: data, verification }, null, 2));
+      } catch (error) {
+        if (signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus(message);
+        setResult(JSON.stringify({ error: message }, null, 2));
+      } finally {
+        if (!signal.aborted) setIsLookingUp(false);
+      }
+    }
+    void run();
+    return () => request.abort();
+  }, [network, initialLookupHash, attempt]);
+
+  async function verifyManually() {
+    const request = new AbortController();
+    manualRequest.current = request;
+    setResult('');
+    setStatus('');
+    setIsVerifying(true);
+    setReport(null);
+    try {
+      let parsedAttestation: unknown;
+      let parsedPayload: unknown;
+      try {
+        parsedAttestation = JSON.parse(attestationJson);
+      } catch {
+        throw new Error('Invalid JSON in Attestation field — check syntax');
+      }
+      if (expectedPayloadJson.trim()) {
+        try {
+          parsedPayload = JSON.parse(expectedPayloadJson);
+        } catch {
+          throw new Error('Invalid JSON in Expected Payload field — check syntax');
+        }
+      }
+      const body = await runVerification(
+        {
+          attestation: parsedAttestation,
+          expectedPayload: parsedPayload,
+          expectedOutputHash,
+          expectedAttestationHash,
+          expectedComposeHash,
+          expectedAppId,
+          expectedInstanceId,
+        },
+        request.signal
+      );
+      if (request.signal.aborted) return;
+      setReport(body);
+      setResult(JSON.stringify(body, null, 2));
+    } catch (error) {
+      if (request.signal.aborted) return;
+      setResult(
+        JSON.stringify(
+          {
+            error: error instanceof Error ? error.message : String(error),
+          },
+          null,
+          2
+        )
+      );
+    } finally {
+      manualRequest.current = null;
+      if (!request.signal.aborted) setIsVerifying(false);
+    }
+  }
+
+  function submitLookup() {
+    const hash = lookupHash.trim();
+    if (hash === initialLookupHash) {
+      retry((n) => n + 1);
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('network', network);
+    url.searchParams.set('attestation_hash', hash);
+    window.history.replaceState(null, '', url);
+  }
 
   return (
     <>
@@ -238,47 +263,85 @@ function VerifierPageClient() {
         </Card>
 
         <Card className="oracle-tool-card" style={{ marginBottom: '1rem' }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '1rem',
-            }}
-          >
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
-                Lookup By Attestation Hash
-              </h3>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                Open with <code>?attestation_hash=0x...</code> or paste a hash below.
-              </p>
+          <div className={styles.lookup}>
+            <div className={styles.heading}>
+              <label htmlFor="lookup-hash">
+                <FileSearch size={18} aria-hidden />
+                Attestation lookup
+              </label>
+              <span>{networkLabel}</span>
             </div>
-            <FileSearch size={20} color="var(--neo-green)" />
-          </div>
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              className="neo-input"
-              value={lookupHash}
-              onChange={(event) => setLookupHash(event.target.value)}
-              placeholder="0x attestation hash"
-              aria-label="Attestation hash"
-              style={{ flex: 1, minWidth: '200px' }}
-            />
-            <button
-              className="btn-ata"
-              disabled={isLookingUp || !normalizedLookupHash}
-              onClick={() => {
-                void lookupAttestation(normalizedLookupHash, true);
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitLookup();
               }}
-              style={{ whiteSpace: 'nowrap' }}
             >
-              {isLookingUp ? 'Querying...' : 'Lookup'}
-            </button>
+              <input
+                id="lookup-hash"
+                className="neo-input"
+                value={lookupHash}
+                onChange={(event) => setLookupHash(event.target.value)}
+                placeholder="0x attestation hash"
+                aria-label="Attestation hash"
+                autoComplete="off"
+                spellCheck={false}
+                required
+                pattern="\s*0x[0-9a-fA-F]{64}\s*"
+                title="Enter a 32-byte hash starting with 0x."
+              />
+              <button
+                className="btn-ata"
+                type="submit"
+                disabled={isVerifying || loadingSelection || !lookupHash.trim()}
+              >
+                {loadingSelection ? 'Querying...' : 'Lookup'}
+              </button>
+            </form>
+            <div className={styles.status} role="status" data-testid="lookup-status">
+              {status ? (
+                <span>
+                  {isValidLookupHash(initialLookupHash) && (
+                    <code>
+                      {initialLookupHash.slice(0, 8)}…{initialLookupHash.slice(-6)}
+                    </code>
+                  )}{' '}
+                  {status}
+                </span>
+              ) : (
+                !result &&
+                !busy && (
+                  <span>
+                    Enter a 32-byte hash to look up the latest 100 logs and 200 feed updates.
+                  </span>
+                )
+              )}
+              {isVerifying && <span>Verifying your input…</span>}
+              {report && (
+                <strong
+                  className={report.full_attestation_ok === false ? styles.warning : undefined}
+                >
+                  {report.full_attestation_ok === false
+                    ? 'Full verification failed'
+                    : 'Verification report available'}
+                </strong>
+              )}
+              {result && <a href="#verification-result">View details</a>}
+            </div>
           </div>
         </Card>
 
-        <div className="grid grid-2 oracle-tool-grid" style={{ gap: '1rem', marginBottom: '1rem' }}>
+        <fieldset
+          className={`grid grid-2 oracle-tool-grid ${styles.inputs}`}
+          style={{ gap: '1rem', marginBottom: '1rem' }}
+          disabled={busy}
+          aria-label="Verification inputs"
+          onChange={() => {
+            setReport(null);
+            setStatus('');
+            setResult('');
+          }}
+        >
           <Card className="oracle-tool-card">
             <div
               style={{
@@ -300,6 +363,7 @@ function VerifierPageClient() {
             </div>
             <textarea
               className="code-editor"
+              aria-label="Worker response or attestation JSON"
               value={attestationJson}
               onChange={(event) => setAttestationJson(event.target.value)}
               style={{ minHeight: '300px' }}
@@ -461,61 +525,17 @@ function VerifierPageClient() {
                 />
               </div>
 
-              <button
-                className="btn-ata"
-                disabled={isVerifying}
-                onClick={async () => {
-                  setIsVerifying(true);
-                  setMeasurement(null);
-                  try {
-                    let parsedAttestation: unknown;
-                    let parsedPayload: unknown;
-                    try {
-                      parsedAttestation = JSON.parse(attestationJson);
-                    } catch {
-                      throw new Error('Invalid JSON in Attestation field — check syntax');
-                    }
-                    if (expectedPayloadJson.trim()) {
-                      try {
-                        parsedPayload = JSON.parse(expectedPayloadJson);
-                      } catch {
-                        throw new Error('Invalid JSON in Expected Payload field — check syntax');
-                      }
-                    }
-                    const body = await runVerification({
-                      attestation: parsedAttestation,
-                      expectedPayload: parsedPayload,
-                      expectedOutputHash,
-                      expectedAttestationHash,
-                      expectedComposeHash,
-                      expectedAppId,
-                      expectedInstanceId,
-                    });
-                    setMeasurement(readMeasurement(body));
-                    setResult(JSON.stringify(body, null, 2));
-                  } catch (error) {
-                    setResult(
-                      JSON.stringify(
-                        {
-                          error: error instanceof Error ? error.message : String(error),
-                        },
-                        null,
-                        2
-                      )
-                    );
-                  } finally {
-                    setIsVerifying(false);
-                  }
-                }}
-              >
+              <button className="btn-ata" disabled={busy} onClick={verifyManually}>
                 {isVerifying ? 'Verifying...' : 'Run Verification'}
               </button>
             </div>
           </Card>
-        </div>
+        </fieldset>
 
         <Card className="oracle-tool-card">
           <div
+            id="verification-result"
+            className={styles.report}
             style={{
               display: 'flex',
               justifyContent: 'space-between',
@@ -531,7 +551,7 @@ function VerifierPageClient() {
                 committed release that anybody can rebuild from source.
               </p>
             </div>
-            <CheckCircle2 size={20} color="var(--neo-green)" />
+            <FileText size={20} color="var(--text-secondary)" />
           </div>
           {measurement ? (
             <p
@@ -560,7 +580,7 @@ function VerifierPageClient() {
                 padding: '1rem',
                 fontSize: '0.8rem',
                 fontFamily: 'var(--font-mono)',
-                color: 'var(--neo-green)',
+                color: 'var(--text-primary)',
                 overflow: 'auto',
                 maxHeight: '400px',
                 whiteSpace: 'pre-wrap',
@@ -591,7 +611,7 @@ function VerifierPageClient() {
                   fontFamily: 'var(--font-mono)',
                 }}
               >
-                Awaiting verification input...
+                {busy ? 'Checking attestation…' : 'Awaiting verification input...'}
               </p>
             </div>
           )}
@@ -614,7 +634,7 @@ export default function VerifierPage() {
         </div>
       }
     >
-      <VerifierPageClient />
+      <VerifierSelection />
     </Suspense>
   );
 }

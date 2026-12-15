@@ -39,10 +39,38 @@ pub trait HttpTransport: Send + Sync {
     fn post(&self, url: &str, body: &str) -> Result<(u16, String), String>;
     fn get(&self, url: &str) -> Result<(u16, String), String>;
 
+    /// Limit a confirmation read without changing the timeout of writes or
+    /// unrelated requests on the same client. Production transports clamp
+    /// this to their configured maximum. Scripted transports may be untimed.
+    fn post_with_timeout(
+        &self,
+        url: &str,
+        body: &str,
+        _timeout_ms: u64,
+    ) -> Result<(u16, String), String> {
+        self.post(url, body)
+    }
+
+    /// Request an exact count where available. Transports without response
+    /// headers retain the uncounted fallback for short, unambiguous pages.
+    fn get_counted_page(&self, url: &str) -> Result<(u16, String, Option<String>), String> {
+        self.get(url).map(|(status, body)| (status, body, None))
+    }
+
     /// Local-chain RPC must never follow redirects or use an outbound proxy.
     /// Transports must explicitly implement this capability; no fallback.
     fn post_local(&self, _url: &str, _body: &str) -> Result<(u16, String), String> {
         Err("local-chain transport is unavailable".into())
+    }
+
+    /// Keep the local transport's redirect and proxy restrictions.
+    fn post_local_with_timeout(
+        &self,
+        url: &str,
+        body: &str,
+        _timeout_ms: u64,
+    ) -> Result<(u16, String), String> {
+        self.post_local(url, body)
     }
 
     /// Send an authenticated request with an optional per-request deadline.
@@ -76,8 +104,30 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
     fn post(&self, url: &str, body: &str) -> Result<(u16, String), String> {
         (**self).post(url, body)
     }
+    fn post_with_timeout(
+        &self,
+        url: &str,
+        body: &str,
+        timeout_ms: u64,
+    ) -> Result<(u16, String), String> {
+        (**self).post_with_timeout(url, body, timeout_ms)
+    }
+
+    fn post_local_with_timeout(
+        &self,
+        url: &str,
+        body: &str,
+        timeout_ms: u64,
+    ) -> Result<(u16, String), String> {
+        (**self).post_local_with_timeout(url, body, timeout_ms)
+    }
+
     fn get(&self, url: &str) -> Result<(u16, String), String> {
         (**self).get(url)
+    }
+
+    fn get_counted_page(&self, url: &str) -> Result<(u16, String, Option<String>), String> {
+        (**self).get_counted_page(url)
     }
 
     fn post_local(&self, url: &str, body: &str) -> Result<(u16, String), String> {

@@ -2,19 +2,25 @@
 
 import type { RuntimeStatus } from '@/components/dashboard/oracleReadiness';
 
+import type { OracleKeyMeta } from '@/lib/dashboard-types';
+
 type KeyMetaPanelsProps = {
-  oracleKeyMeta: any;
+  oracleKeyMeta: OracleKeyMeta | null;
   keyStatus?: RuntimeStatus;
 };
 
 export function KeyMetaPanels({ oracleKeyMeta, keyStatus }: KeyMetaPanelsProps) {
-  const statusColor = keyStatus?.level === 'ready' ? 'var(--neo-green)' : 'var(--warning)';
-
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 9rem), 1fr))',
+        gap: '0.5rem',
+      }}
+    >
       <div
         style={{
-          padding: '1rem',
+          padding: '0.7rem',
           background: 'var(--bg-panel)',
           border: '1px solid var(--border-dim)',
           borderRadius: 'var(--ns-radius-md)',
@@ -44,7 +50,7 @@ export function KeyMetaPanels({ oracleKeyMeta, keyStatus }: KeyMetaPanelsProps) 
       </div>
       <div
         style={{
-          padding: '1rem',
+          padding: '0.7rem',
           background: 'var(--bg-panel)',
           border: '1px solid var(--border-dim)',
           borderRadius: 'var(--ns-radius-md)',
@@ -68,37 +74,10 @@ export function KeyMetaPanels({ oracleKeyMeta, keyStatus }: KeyMetaPanelsProps) 
             fontFamily: 'var(--font-mono)',
           }}
         >
-          {oracleKeyMeta?.key_source || 'loading'}
+          {oracleKeyMeta?.key_source ||
+            (keyStatus?.level === 'loading' ? 'Checking…' : 'Unavailable')}
         </div>
       </div>
-      {keyStatus && keyStatus.level !== 'ready' && (
-        <div
-          style={{
-            gridColumn: '1 / -1',
-            padding: '1rem',
-            background: 'var(--bg-panel)',
-            border: `1px solid ${statusColor}`,
-            borderLeft: `4px solid ${statusColor}`,
-            borderRadius: 'var(--ns-radius-md)',
-          }}
-        >
-          <div
-            style={{
-              fontSize: '0.65rem',
-              color: 'var(--text-secondary)',
-              fontWeight: 800,
-              marginBottom: '0.35rem',
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            KEY READINESS
-          </div>
-          <div style={{ color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-            <strong style={{ color: 'var(--text-primary)' }}>{keyStatus.label}:</strong>{' '}
-            {keyStatus.detail}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -618,3 +618,140 @@ fn fetches_aggregates_signs_and_persists_but_fails_when_updates_cannot_be_submit
     let _ = std::fs::remove_file(scoped);
     let _ = std::fs::remove_file(base_path);
 }
+
+#[test]
+fn quote_reader_signs_only_normalized_quotes_and_never_touches_the_feed_state() {
+    let files = FeedFiles::new();
+    let base = files.base();
+    let h = test_state(
+        &[
+            ("MORPHEUS_NETWORK", TEST_NETWORK),
+            ("NITRO_API_TOKEN", "s3cret"),
+            ("TWELVEDATA_API_KEY", "test-key"),
+            ("MORPHEUS_FEED_STATE_PATH", base.to_str().unwrap()),
+        ],
+        FakeAttest::with_document(b"doc"),
+        FakeSigner::healthy(),
+        FakeBridge::new(),
+        FakeKms::default(),
+    );
+    h.oracle_io.set_now_ms(1_700_000_001_000);
+    h.oracle_io
+        .set_reply(Ok(json_reply(r#"{"price":"12.5","timestamp":1700000000}"#)));
+    let call = |method, path, body| {
+        crate::dispatch::dispatch(&h.state, method, path, &bearer("s3cret"), body)
+    };
+    assert_eq!(
+        crate::dispatch::dispatch(&h.state, "GET", "/feeds/price", &http::HeaderMap::new(), "")
+            .status,
+        401
+    );
+    for (path, body) in [
+        ("/mainnet/feeds/price", "{}"),
+        ("/feeds/price?network=mainnet", "{}"),
+        ("/feeds/price", r#"{"network":"mainnet"}"#),
+        ("/feeds/price", r#"{"provider":"unknown"}"#),
+        ("/feeds/price", r#"{"url":"http://local"}"#),
+        ("/feeds/price", r#"{"script":"1"}"#),
+        ("/feeds/price", r#"{"symbol":"unknown"}"#),
+        ("/feeds/price/NEO-USD", r#"{"symbol":"BTC-USD"}"#),
+    ] {
+        assert_eq!(call("POST", path, body).status, 400, "{path} {body}");
+    }
+    assert!(h.oracle_io.fetches().is_empty());
+    assert!(h.signer.sign_calls().is_empty());
+    for (index, (method, path, body)) in [
+        ("GET", "/feeds/price/NEO-USD?provider=twelvedata", ""),
+        (
+            "POST",
+            "/testnet/feeds/price",
+            r#"{"provider":"twelvedata","symbol":"NEO-USD"}"#,
+        ),
+        (
+            "POST",
+            "/feeds/price/NEO-USD",
+            r#"{"provider":"twelvedata"}"#,
+        ),
+        ("GET", "/feeds/price/TWELVEDATA:NEO-USD", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let result = call(method, path, body);
+        assert_eq!(result.status, 200, "{path}: {}", result.body);
+        let mut quote = result.body;
+        assert_eq!(quote["price"], "12.5");
+        assert_eq!(quote["pair"], "TWELVEDATA:NEO-USD");
+        assert_eq!(quote["signature"], quote["verification"]["signature"]);
+        let digest = quote["verification"]["output_hash"].clone();
+        for field in [
+            "signature",
+            "public_key",
+            "output_hash",
+            "attestation_hash",
+            "tee_attestation",
+            "verification",
+        ] {
+            quote.as_object_mut().unwrap().remove(field);
+        }
+        assert_eq!(
+            digest,
+            sha256_hex(stable_stringify(&JsValue::from_json(&quote)).as_bytes())
+        );
+        assert_eq!(h.signer.sign_calls().len(), index + 1);
+    }
+    let result = call(
+        "POST",
+        "/feeds/price",
+        r#"{"providers":["twelvedata","binance-spot","twelvedata"]}"#,
+    );
+    assert_eq!(result.status, 200, "{}", result.body);
+    assert_eq!(
+        result.body["providers_requested"],
+        json!(["twelvedata", "binance-spot"])
+    );
+    assert_eq!(result.body["quotes"][1]["provider"], "binance-spot");
+    assert_eq!(result.body["errors"], json!([]));
+    assert_eq!(h.signer.sign_calls().len(), 6);
+    assert!(!base.exists() && !files.scoped(TEST_NETWORK).exists());
+}
+
+#[test]
+fn price_read_returns_only_successful_quotes_and_rejects_empty_or_invalid_results() {
+    let files = FeedFiles::new();
+    let h = files.harness(TEST_NETWORK);
+    let read = |state: &AppState, options: Json| {
+        handle_price_read(
+            state,
+            &http::HeaderMap::new(),
+            &url::Url::parse("https://local/feeds/price").unwrap(),
+            options,
+            None,
+        )
+    };
+    // This fixture has no TwelveData key, but Binance can serve the same pair.
+    let result = read(&h.state, json!({"providers":["twelvedata","binance-spot"]})).unwrap();
+    assert_eq!(
+        result.body["quotes"].as_array().unwrap().len(),
+        1,
+        "{}",
+        result.body
+    );
+    assert_eq!(result.body["quotes"][0]["provider"], "binance-spot");
+    assert_eq!(result.body["errors"][0]["provider"], "twelvedata");
+    assert!(result.body.get("aggregation").is_none());
+    assert_eq!(h.signer.sign_calls().len(), 1);
+    for data in [
+        r#"{"price":"0"}"#,
+        r#"{"price":"-3"}"#,
+        r#"{"value":"not a number"}"#,
+        r#"{"error":"private upstream message"}"#,
+    ] {
+        let h = files.harness(TEST_NETWORK);
+        h.oracle_io.set_reply(Ok(json_reply(data)));
+        let error = read(&h.state, json!({"providers":["binance-spot"]})).unwrap_err();
+        assert_eq!(error.status, 502);
+        assert!(!error.message.contains("private"));
+        assert!(h.signer.sign_calls().is_empty());
+    }
+}

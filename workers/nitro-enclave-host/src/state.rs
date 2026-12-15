@@ -308,6 +308,7 @@ pub struct AppState {
     /// caller able to park unbounded blocking-pool threads in a fixed-memory
     /// single-node enclave. One guard per process, like the JS module global.
     pub overload: neo_os_compute::overload::OverloadGuard,
+    pub compute_jobs: crate::compute_jobs::History,
     /// The process-lifetime ephemeral oracle key (CU-148). Empty until the
     /// first lane that needs it outside production, then never replaced. See
     /// [`AppState::ephemeral_oracle_key`] for why the lifetime is the process

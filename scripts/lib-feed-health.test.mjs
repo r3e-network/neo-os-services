@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FEED_NETWORK_DEFAULTS } from '../deploy/feed-pusher/lib-feed-network.mjs';
+import {
+  FEED_NETWORK_DEFAULTS,
+  parseContractUpdateMethods,
+} from '../deploy/feed-pusher/lib-feed-network.mjs';
 import {
   DEFAULT_RETIRED_PAIRS,
   buildFeedHealthReport,
@@ -21,6 +25,11 @@ import {
 } from './lib-feed-health.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function contractFixture(network) {
+  const file = `../deploy/feed-pusher/fixtures/morpheus-datafeed-${network}.getcontractstate.json`;
+  return JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+}
 
 test('parseFeedHealthArgs defaults to all networks and a 6 hour SLO', () => {
   assert.deepEqual(parseFeedHealthArgs([]), {
@@ -126,7 +135,7 @@ test('decodeFeedRecordsFromInvoke fails closed on FAULT, empty, malformed, and u
   assert.equal(allBad.undecodable_count, 1);
 });
 
-test('diagnoseFeedHealth names the confirmed testnet writer defects and rules out funded GAS', () => {
+test('diagnoseFeedHealth distinguishes stale TestNet data from an unavailable writer', () => {
   const nowMs = Date.parse('2026-08-31T13:00:00.000Z');
   const pairs = parseOnchainFeedHealthRows(
     [
@@ -155,18 +164,57 @@ test('diagnoseFeedHealth names the confirmed testnet writer defects and rules ou
   assert.equal(report.counts.active_stale, 2);
   assert.equal(report.counts.retired_stale, 2);
   const codes = report.root_causes.map((entry) => entry.code);
-  assert.ok(codes.includes('testnet_abi_missing_updateFeeds'));
-  assert.ok(codes.includes('default_pusher_targets_mainnet'));
-  assert.ok(codes.includes('all_active_pairs_beyond_slo'));
+  assert.deepEqual(codes, ['all_active_pairs_beyond_slo']);
+  assert.equal(report.writer_abi.status, 'supported');
+  assert.equal(report.writer_abi.operation, 'updateFeed');
+  assert.equal(report.writer_abi.deployment_verified, false);
+  assert.match(report.root_causes[0].summary, /neo-os-relayer.*one planned pair/);
   assert.equal(codes.includes('live_writer_not_advancing'), false);
   assert.ok(report.ruled_out.some((entry) => entry.code === 'updater_gas_exhausted'));
   assert.ok(report.live_blockers.some((entry) => entry.code === 'aws_credentials_absent'));
-  assert.ok(
-    report.live_blockers.some(
-      (entry) => entry.code === 'testnet_write_requires_deployed_updatefeed_writer'
-    )
+  assert.deepEqual(
+    report.live_blockers.map((entry) => entry.code),
+    ['aws_credentials_absent']
   );
+  assert.equal(feedHealthExitCode(report), 1);
   assert.match(formatFeedHealthHeadline({ network: 'testnet', ...report }), /FAIL/);
+});
+
+test('diagnoseFeedHealth checks exact writer signatures and network without changing the SLO', () => {
+  const singular = contractFixture('testnet').manifest;
+  const dual = contractFixture('mainnet').manifest;
+  const malformed = structuredClone(singular);
+  malformed.abi.methods.find((method) => method.name === 'updateFeed').parameters.pop();
+  const pairs = parseOnchainFeedHealthRows(
+    [{ pair: 'TWELVEDATA:NEO-USD', timestamp: 1_787_436_007 }],
+    1_787_436_067_000,
+    6
+  );
+  for (const [network, manifest, status, operation] of [
+    ['testnet', singular, 'supported', 'updateFeed'],
+    ['mainnet', dual, 'supported', 'updateFeeds'],
+    ['mainnet', singular, 'incompatible', null],
+    ['testnet', dual, 'incompatible', null],
+    ['testnet', malformed, 'incompatible', null],
+    ['testnet', { abi: { methods: [] } }, 'incompatible', null],
+    ['testnet', null, 'unprobed', null],
+  ]) {
+    const report = diagnoseFeedHealth({
+      network,
+      resolved: FEED_NETWORK_DEFAULTS[network],
+      pairs,
+      abi: parseContractUpdateMethods(manifest),
+    });
+    assert.equal(report.writer_abi.status, status);
+    assert.equal(report.writer_abi.operation, operation);
+    assert.equal(report.writer_abi.deployment_verified, false);
+    assert.deepEqual(report.root_causes, []);
+    assert.deepEqual(
+      report.live_blockers.map((entry) => entry.code),
+      status === 'incompatible' ? ['writer_abi_incompatible'] : []
+    );
+    assert.equal(feedHealthExitCode(report), 0);
+  }
 });
 
 test('diagnoseFeedHealth is ok when every active pair is inside the SLO', () => {
@@ -363,6 +411,27 @@ function healthSeams({
     skipAws: false,
   };
 }
+
+test('buildFeedHealthReport does not diagnose a fresh TestNet feed as an outage', async () => {
+  const report = await buildFeedHealthReport({
+    repoRoot: REPO_ROOT,
+    network: 'testnet',
+    ...healthSeams({
+      recordsResult: {
+        state: 'HALT',
+        stack: [{ type: 'Array', value: [recordStruct('TWELVEDATA:NEO-USD', 1_788_177_540)] }],
+      },
+    }),
+    inspectAws: () => ({ reachable: true, reason: 'identity_ok' }),
+    getContractState: () => contractFixture('testnet'),
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.pairs[0].age_seconds, 60);
+  assert.deepEqual(report.root_causes, []);
+  assert.deepEqual(report.live_blockers, []);
+  assert.equal(report.writer_abi.operation, 'updateFeed');
+  assert.equal(report.chain_writes_performed, false);
+});
 
 test('buildFeedHealthReport fails closed on FAULT getAllFeedRecords', async () => {
   const report = await buildFeedHealthReport({

@@ -33,6 +33,7 @@ export function parseOracleKeyMeta(
  * Oracle registry state as returned by the on-chain state endpoint.
  */
 export interface OracleState {
+  observed_at?: string;
   contract?: string | null;
   domain?: string | null;
   request_fee_display?: string | null;
@@ -59,6 +60,7 @@ export interface OnchainStateBody {
   neo_n3?: {
     oracle?: OracleState | null;
     datafeed?: {
+      observed_at?: string;
       pair_count?: number;
       records?: OnchainRecord[];
       contract?: string;
@@ -109,7 +111,13 @@ export interface GeneratedRequestPackage {
  * Real-time market quote for a selected feed.
  */
 export interface LiveQuote {
-  price?: string | number;
+  price_display?: string;
+  timestamp_iso?: string | null;
+  status?: 'ok' | 'stale' | 'unavailable';
+  age_seconds?: number | null;
+  stale_after_seconds?: number;
+  market_closed?: boolean;
+  price?: string | number | null;
   symbol?: string;
 }
 

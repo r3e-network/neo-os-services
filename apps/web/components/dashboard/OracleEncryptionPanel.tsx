@@ -25,10 +25,10 @@ export function OracleEncryptionPanel({
   onEncryptPatch,
 }: OracleEncryptionPanelProps) {
   return (
-    <div className="card-industrial stagger-1" style={{ padding: '0' }}>
+    <div className="card-industrial workflow-panel stagger-1" style={{ padding: '0' }}>
       <div
         style={{
-          padding: '1.5rem',
+          padding: 'var(--workflow-padding, 1.5rem)',
           borderBottom: '1px solid var(--border-dim)',
           background: 'rgba(83, 58, 253, 0.045)',
         }}
@@ -48,7 +48,7 @@ export function OracleEncryptionPanel({
         </h3>
       </div>
 
-      <div style={{ padding: '1.5rem' }}>
+      <div style={{ padding: 'var(--workflow-padding, 1.5rem)' }}>
         <div className="form-group" style={{ marginBottom: '1rem' }}>
           <label
             className="form-label"

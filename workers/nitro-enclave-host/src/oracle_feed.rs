@@ -351,6 +351,143 @@ pub fn handle_oracle_feed(
     Ok(DispatchOutcome::ok(body))
 }
 
+/// This lane has no access to feed files, submission policy or relayer state.
+pub(crate) fn handle_price_read(
+    state: &AppState,
+    headers: &http::HeaderMap,
+    url: &url::Url,
+    mut payload: Json,
+    path_symbol: Option<&str>,
+) -> Result<DispatchOutcome, RuntimeError> {
+    use neo_os_compute::oracle::providers::{
+        infer_provider_id_from_pair_symbol, list_builtin_providers,
+    };
+    use neo_os_compute::oracle::{
+        feed_registry::get_feed_pair_config, feeds::normalize_pair_symbol,
+    };
+    reject_caller_supplied_signing_key(&payload)?;
+    let network = resolve_payload_network(state, &payload)?;
+    let mismatch = |v: &str| !v.trim().eq_ignore_ascii_case(&network);
+    let mut selected = headers.get_all("x-morpheus-network").iter();
+    if selected
+        .next()
+        .is_some_and(|h| mismatch(h.to_str().unwrap_or("")))
+        || selected.next().is_some()
+        || url
+            .path()
+            .split('/')
+            .nth(1)
+            .is_some_and(|s| s != "feeds" && mismatch(s))
+    {
+        return Err(http_error(400, "quote network mismatch"));
+    }
+    let map = payload
+        .as_object_mut()
+        .ok_or_else(|| http_error(400, "price request must be an object"))?;
+    for (key, value) in url.query_pairs() {
+        if matches!(
+            key.as_ref(),
+            "network" | "morpheus_network" | "runtime_network" | "environment"
+        ) && mismatch(&value)
+        {
+            return Err(http_error(400, "quote network mismatch"));
+        }
+        if key == "symbol" {
+            map.insert(key.into_owned(), Json::String(value.into_owned()));
+        } else {
+            map.entry(key.into_owned())
+                .or_insert_with(|| Json::String(value.into_owned()));
+        }
+    }
+    if map.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "symbol"
+                | "provider"
+                | "source"
+                | "providers"
+                | "provider_list"
+                | "aggregation_method"
+                | "network"
+                | "morpheus_network"
+                | "runtime_network"
+                | "environment"
+                | "request_id"
+        )
+    }) {
+        return Err(http_error(400, "unsupported price option"));
+    }
+    map.insert("network".into(), Json::String(network.clone()));
+    let symbol = path_symbol
+        .or_else(|| payload.get("symbol").and_then(Json::as_str))
+        .unwrap_or("NEO-USD");
+    if !crate::routes::valid_price_symbol(symbol)
+        || payload
+            .get("symbol")
+            .is_some_and(|s| s.as_str() != Some(symbol))
+    {
+        return Err(http_error(400, "invalid or conflicting feed symbol"));
+    }
+    let overlay = state.overlay.read().expect("overlay lock").merged_map();
+    let env: EnvReader = &|name| overlay.get(name).cloned();
+    let raw = Json::String(symbol.to_owned());
+    let pair = normalize_pair_symbol(Some(&raw));
+    if get_feed_pair_config(&pair, env).is_none() {
+        return Err(http_error(400, "unknown feed pair"));
+    }
+    let inferred = infer_provider_id_from_pair_symbol(&raw);
+    if symbol.contains(':') && inferred.is_empty() {
+        return Err(http_error(400, "invalid provider prefix"));
+    }
+    let explicit = js_trim_string(payload.get("provider").or_else(|| payload.get("source")));
+    let single =
+        !inferred.is_empty() || (!explicit.is_empty() && !explicit.eq_ignore_ascii_case("all"));
+    let mut providers = resolve_requested_providers(symbol, &payload, env)
+        .map_err(|message| http_error(400, message))?;
+    if single {
+        providers.truncate(1);
+    }
+    let known = list_builtin_providers();
+    if providers.is_empty()
+        || providers.iter().any(|provider| {
+            !known
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["id"] == provider.as_str())
+        })
+    {
+        return Err(http_error(400, "unknown or unavailable price provider"));
+    }
+    let (quotes, providers, errors, aggregation) = collect_quotes(
+        state,
+        symbol,
+        QuoteRequest::Read(&payload),
+        env,
+        &network,
+        state.oracle_io.now_ms(),
+        providers,
+    )?;
+    let mut quotes: Vec<_> = quotes.into_iter().map(|entry| entry.quote).collect();
+    if quotes.is_empty() {
+        return Err(http_error(502, "no price quote available"));
+    }
+    if single {
+        return Ok(DispatchOutcome::ok(quotes.remove(0)));
+    }
+    let pair = if providers.len() == 1 {
+        get_feed_storage_pair(&providers[0], &pair)
+    } else {
+        pair
+    };
+    let mut body =
+        json!({"pair":pair,"providers_requested":providers,"quotes":quotes,"errors":errors});
+    if let Some(aggregation) = aggregation {
+        body["aggregation"] = aggregation;
+    }
+    Ok(DispatchOutcome::ok(body))
+}
+
 /// One symbol's quotes: the resolved quotes, the providers asked, their
 /// errors, and the aggregation when at least two providers answered.
 type PriceQuotes = (Vec<ResolvedQuote>, Vec<String>, Vec<Json>, Option<Json>);
@@ -365,14 +502,43 @@ fn fetch_price_quotes(
 ) -> Result<PriceQuotes, RuntimeError> {
     let providers = resolve_requested_providers(symbol, payload, env)
         .map_err(|message| http_error(400, message))?;
+    collect_quotes(
+        state,
+        symbol,
+        QuoteRequest::Publish(payload),
+        env,
+        network,
+        now_ms,
+        providers,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum QuoteRequest<'a> {
+    Publish(&'a Json),
+    Read(&'a Json),
+}
+
+fn collect_quotes(
+    state: &AppState,
+    symbol: &str,
+    request: QuoteRequest<'_>,
+    env: EnvReader<'_>,
+    network: &str,
+    now_ms: u64,
+    providers: Vec<String>,
+) -> Result<PriceQuotes, RuntimeError> {
+    let payload = match request {
+        QuoteRequest::Publish(p) | QuoteRequest::Read(p) => p,
+    };
     let mut quotes = Vec::new();
     let mut errors = Vec::new();
     for provider in &providers {
-        match resolve_quote_for_provider(state, symbol, provider, payload, env, network, now_ms) {
+        match resolve_quote_for_provider(state, symbol, provider, request, env, network, now_ms) {
             Ok(quote) => quotes.push(quote),
             Err(error) => errors.push(json!({
                 "provider": provider,
-                "error": error,
+                "error": if matches!(request,QuoteRequest::Read(_)) {"price quote unavailable".to_string()} else {error},
             })),
         }
     }
@@ -389,9 +555,15 @@ fn fetch_price_quotes(
                 })
                 .collect(),
         );
+        let default_method = if matches!(request, QuoteRequest::Read(_)) {
+            env("MORPHEUS_AGGREGATION_METHOD")
+        } else {
+            None
+        };
         let method = payload
             .get("aggregation_method")
             .and_then(Json::as_str)
+            .or(default_method.as_deref())
             .map(str::trim)
             .filter(|value| value.eq_ignore_ascii_case("trimmed-mean"))
             .map(|_| "trimmed-mean")
@@ -414,7 +586,7 @@ fn resolve_quote_for_provider(
     state: &AppState,
     symbol: &str,
     provider: &str,
-    payload: &Json,
+    request: QuoteRequest<'_>,
     env: EnvReader<'_>,
     network: &str,
     now_ms: u64,
@@ -422,22 +594,33 @@ fn resolve_quote_for_provider(
     let pair = neo_os_compute::oracle::feeds::normalize_pair_symbol(Some(&Json::String(
         symbol.to_string(),
     )));
+    // Read-only callers choose a pair and providers. Only registry defaults
+    // may supply provider parameters, transport or signing inputs.
+    let payload = match request {
+        QuoteRequest::Publish(payload) => payload,
+        QuoteRequest::Read(_) => &Json::Null,
+    };
     let mut provider_payload =
         apply_feed_provider_defaults(&pair, &Json::String(provider.to_string()), payload, env);
     provider_payload["network"] = Json::String(network.to_string());
     provider_payload["target_chain"] = Json::String("neo_n3".to_string());
     provider_payload["request_source"] = Json::String("oracle-feed".to_string());
-    let outcome = crate::oracle_read::handle_oracle_query(state, &provider_payload)
-        .map_err(|error| error.message)?;
-    if !(200..300).contains(&outcome.status) {
-        return Err(response_error(&outcome.body, outcome.status));
-    }
-    let data = outcome.body.get("body_json").cloned().unwrap_or(Json::Null);
-    let headers = outcome
-        .body
-        .get("headers")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let (data, headers) = if matches!(request, QuoteRequest::Read(_)) {
+        crate::oracle_read::read_price_source(state, env, &provider_payload)?
+    } else {
+        let outcome = crate::oracle_read::handle_oracle_query(state, &provider_payload)
+            .map_err(|error| error.message)?;
+        if !(200..300).contains(&outcome.status) {
+            return Err(response_error(&outcome.body, outcome.status));
+        }
+        let data = outcome.body.get("body_json").cloned().unwrap_or(Json::Null);
+        let headers = outcome
+            .body
+            .get("headers")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        (data, headers)
+    };
     let raw_price = extract_quote_price(&data);
     if raw_price.is_null() || matches!(&raw_price, Json::String(value) if value.is_empty()) {
         return Err(format!("{provider} response missing price"));
@@ -449,6 +632,11 @@ fn resolve_quote_for_provider(
     let transform = get_feed_price_transform(&storage_pair, env);
     let raw_price_text = js_stringify(&raw_price);
     let price = transform_decimal_string(&raw_price_text, &transform, multiplier)?;
+    if matches!(request, QuoteRequest::Read(_))
+        && !price.parse::<f64>().is_ok_and(|p| p.is_finite() && p > 0.0)
+    {
+        return Err("invalid price".into());
+    }
     let timestamp =
         extract_upstream_timestamp(&data, &headers, now_ms.min(i64::MAX as u64) as i64)?;
     let (upstream_sec, observed_at_ms) = upstream_time(&data, now_ms);
@@ -469,6 +657,10 @@ fn resolve_quote_for_provider(
         "observed_at_ms": observed_at_ms,
         "sources": [provider],
     });
+    if matches!(request, QuoteRequest::Read(_)) {
+        // The JS quote preimage has no publication-only observation field.
+        quote.as_object_mut().unwrap().remove("observed_at_ms");
+    }
     let bytes = stable_stringify(&JsValue::from_json(&quote)).into_bytes();
     let output_hash = sha256_hex(&bytes);
     let signed = sign_worker_bytes(state, network, &bytes).map_err(|error| error.message)?;

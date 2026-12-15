@@ -291,7 +291,7 @@ export default async function handler(request) {
         requestLog('info', 'request', {
           capability: resolved.capability.id,
           method: request.method,
-          path,
+          path: resolved.capability.id === 'compute_jobs_id' ? '/compute/jobs/:id' : path,
           workflow_id: executionPlan?.workflow_id || null,
           execution_id: executionPlan?.execution_id || null,
         });

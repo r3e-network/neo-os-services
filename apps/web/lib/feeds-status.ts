@@ -1,16 +1,20 @@
-import { DEFAULT_FEED_SYMBOLS, getFeedDescriptor, normalizeFeedSymbol } from '@/lib/feed-defaults';
-import { classifyFeedAge } from '@/lib/feed-freshness';
-import { fetchOnchainState } from '@/lib/onchain-state';
+import { feedValidUntil } from './feed-snapshot';
+import { networkSnapshot } from './network-snapshot';
+import { getSelectedNetworkKey, type NetworkKey } from './networks';
+import { DEFAULT_FEED_SYMBOLS, getFeedDescriptor } from '@/lib/feed-defaults';
+import { feedIndex, feedRecordAge, validQuote } from './feed-records';
+import { fetchFeedState, feedSourceVersion } from '@/lib/onchain-state';
 
 const STATUS_CACHE_TTL_MS = 30_000;
 
 export type FeedsStatusBody = {
+  chain_error?: string;
   generated_at: string;
   network: string;
   /** 'ok' when every configured pair is synced and within its budget. */
   status: 'ok' | 'degraded';
   configured_pair_count: number;
-  /** Back-compat: a chain record exists at ANY age. Not a health signal. */
+  /** A record with a usable price exists at any age. Check fresh separately. */
   synced_configured_pair_count: number;
   /** Synced AND within its staleness budget. This is the health signal. */
   fresh_configured_pair_count: number;
@@ -25,10 +29,18 @@ export type FeedsStatusBody = {
 };
 
 export type FeedsStatusOptions = {
+  network?: NetworkKey;
   quoteTimeoutMs?: number;
+  signal?: AbortSignal;
 };
 
-let cachedStatus: { body: FeedsStatusBody; expiresAt: number } | null = null;
+const cachedStatus = networkSnapshot(
+  STATUS_CACHE_TTL_MS,
+  (network, signal) => buildFeedsStatusBody({ network, signal }),
+  (body) => !!body.chain_error,
+  (body) => feedValidUntil(body.generated_at, body.configured),
+  feedSourceVersion
+);
 
 // Re-homed (2026-06): the per-pair status is derived entirely from the on-chain
 // MorpheusDataFeed (the trustless source the box updates) instead of a live quote
@@ -50,23 +62,24 @@ let cachedStatus: { body: FeedsStatusBody; expiresAt: number } | null = null;
 //      real delta needs an upstream quote (provider key + per-pair fan-out) and
 //      is deliberately not faked here in the meantime.
 export async function buildFeedsStatusBody(
-  _options: FeedsStatusOptions = {}
+  options: FeedsStatusOptions = {}
 ): Promise<FeedsStatusBody> {
-  const onchain = await fetchOnchainState(200);
+  const onchain = await fetchFeedState(options.network, options.signal);
   const chainRecords = Array.isArray(onchain.neo_n3?.datafeed?.records)
     ? onchain.neo_n3.datafeed.records
     : [];
   const nowMs = Date.now();
 
+  const byPair = feedIndex(chainRecords);
   const configured = DEFAULT_FEED_SYMBOLS.map((pair) => {
     const descriptor = getFeedDescriptor(pair);
-    const chainRecord =
-      chainRecords.find((entry) => normalizeFeedSymbol(entry.pair) === pair) || null;
-    const age = chainRecord ? classifyFeedAge(chainRecord.timestamp, { pair, nowMs }) : null;
+    const candidate = byPair.get(pair);
+    const chainRecord = validQuote(candidate) ? candidate : null;
+    const age = chainRecord ? feedRecordAge(chainRecord, pair, nowMs) : null;
     const fresh = Boolean(chainRecord && age && !age.stale);
     const live = chainRecord
       ? {
-          price: Number(chainRecord.price_display),
+          price: fresh ? Number(chainRecord.price_display) : null,
           price_display: chainRecord.price_display,
           timestamp: Number(chainRecord.timestamp),
           timestamp_iso: chainRecord.timestamp_iso,
@@ -74,7 +87,7 @@ export async function buildFeedsStatusBody(
           source: 'onchain',
           ...(fresh ? {} : { error: 'stale' }),
         }
-      : { error: 'not_synced', source: 'onchain' };
+      : { error: candidate ? 'invalid_price' : 'not_synced', source: 'onchain' };
 
     return {
       pair,
@@ -104,6 +117,8 @@ export async function buildFeedsStatusBody(
   }, null);
 
   const alerts: string[] = [];
+  const chainError = onchain.neo_n3?.error;
+  if (chainError) alerts.push('Unable to read on-chain feeds');
   for (const entry of staleEntries) {
     const minutes = typeof entry.age_seconds === 'number' ? Math.round(entry.age_seconds / 60) : -1;
     alerts.push(
@@ -114,11 +129,17 @@ export async function buildFeedsStatusBody(
       }`
     );
   }
-  for (const entry of notSynced) alerts.push(`FEED NOT SYNCED ${entry.pair}`);
+  for (const entry of notSynced)
+    alerts.push(
+      entry.live.error === 'invalid_price'
+        ? `FEED INVALID PRICE ${entry.pair}`
+        : `FEED NOT SYNCED ${entry.pair}`
+    );
 
   return {
-    generated_at: new Date().toISOString(),
+    generated_at: new Date(nowMs).toISOString(),
     network: onchain.network,
+    ...(chainError ? { chain_error: 'Unable to read on-chain feeds' } : {}),
     status: alerts.length ? 'degraded' : 'ok',
     configured_pair_count: DEFAULT_FEED_SYMBOLS.length,
     synced_configured_pair_count: syncedEntries.length,
@@ -135,15 +156,9 @@ export async function buildFeedsStatusBody(
 export async function getFeedsStatusBody(
   options: FeedsStatusOptions = {}
 ): Promise<{ body: FeedsStatusBody; cache: 'hit' | 'miss' }> {
-  const now = Date.now();
-  if (cachedStatus && cachedStatus.expiresAt > now) {
-    return { body: cachedStatus.body, cache: 'hit' };
-  }
-  const body = await buildFeedsStatusBody(options);
-  cachedStatus = { body, expiresAt: now + STATUS_CACHE_TTL_MS };
-  return { body, cache: 'miss' };
+  return cachedStatus.read(getSelectedNetworkKey(options.network), options.signal);
 }
 
 export function resetFeedsStatusCache() {
-  cachedStatus = null;
+  cachedStatus.reset();
 }

@@ -18,6 +18,34 @@ for comparison does not make it a production authority.
 The frozen JavaScript parity baseline stays in the repository. It is test input
 and rollback evidence, not an executable fallback inside a Rust service.
 
+## Transaction ownership and manual recovery
+
+| Caller | Current behavior |
+| --- | --- |
+| Normal Neo N3 callback | The Rust relayer delivers its queue item and checks execution. Cloudflare `/callbacks/broadcast` acknowledges the redundant notification as a no-op. That acknowledgment is not a transaction receipt. |
+| Scheduled automation | Cloudflare `/automation/execute` returns 503. The operator recovery endpoint does not enable scheduling. |
+| Internal Web recovery | The authenticated `/api/internal/control-plane/callback-broadcast` and `/api/internal/control-plane/automation-execute` handlers keep the historical worker invocation for manual operations only. |
+| Historical Node worker | `POST /txproxy/invoke` and `POST /relay/transaction` keep their original authorization, policy and request guards. The action alias exists only for `relay_transaction` among this pair. |
+| Public transaction submission | The Web `/api/relay/transaction` proxy is retired. Neither path is available through the public gateway or measured host. The relayer's authenticated `/sponsor/intent` has its own principal and transaction format and cannot replace either operation. |
+
+Production Web checks the configured server runtime's unauthenticated `GET /health`
+before sending a manual invocation. It requires HTTP 200, `status: ok`, the
+`nitro-worker` runtime and the exact `txproxy/invoke` feature. A health check
+identifies the API, not permission to execute. The optional readiness flag also
+covers feed freshness. The worker still decides whether to admit the call.
+A missing or incompatible target returns 503 before invocation. There is no
+host fallback, redirect, or automatic resend. If an invocation times out,
+reconcile its request ID and receipt before deciding whether to retry.
+
+`scripts/check-capability-route-parity.mjs` verifies the shared runtime registry
+against Rust routes, Web proxies and gateway passthroughs. It separately checks
+that the two historical entries remain confined to the Node worker. The Rust
+compute library mirrors historical worker route names for overload accounting,
+not host dispatch. The runtime matrix sends no credentials or operator payload
+for the two negative probes. Only a matching host or gateway refusal counts.
+A rate limiter, challenge, generic 404 or unrelated outage is inconclusive and
+fails the probe.
+
 ## Published images
 
 `.github/workflows/publish-images.yml` builds only these service Dockerfiles:

@@ -26,6 +26,7 @@ const DELIVERY_MIGRATIONS = [
   '20260920102300_relayer_delivery_completion_identity.sql',
   '20261012120000_relayer_delivery_sponsor.sql',
   '20261026090000_relayer_delivery_caller_scope.sql',
+  '20261215005000_relayer_delivery_feed_turns.sql',
 ];
 
 test('no tracked file points at the retired top-level migration directory', () => {

@@ -1087,6 +1087,45 @@ fn catalog_harness() -> TestState {
 }
 
 #[test]
+fn oracle_heartbeat_reads_only_the_selected_runtime_after_admission() {
+    let harness = catalog_harness();
+    harness.oracle_io.set_now_ms(1_700_000_000_999);
+    let headers = bearer("s3cret");
+    let path = "/testnet/oracle/heartbeat";
+    for method in ["GET", "POST"] {
+        let denied = dispatch_outcome(&harness, method, path, &plain(), "");
+        assert_eq!(denied.status, 401);
+        let answer = dispatch_outcome(
+            &harness,
+            method,
+            path,
+            &headers,
+            r#"{"providers":{"fake":{}}}"#,
+        );
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.body,
+            json!({"status":"ok","providers":{},"timestamp":1_700_000_000})
+        );
+    }
+    assert_eq!(
+        dispatch_outcome(&harness, "POST", path, &headers, "{").status,
+        400
+    );
+    let mut guard = harness.state.oracle_runtime.lock().unwrap();
+    let busy = dispatch_outcome(&harness, "GET", path, &headers, "");
+    assert_eq!(busy.status, 503);
+    let mut provider = neo_os_compute::circuit_breaker::CircuitBreaker::new("spot");
+    provider.record_success();
+    let expected = provider.get_state();
+    guard.breakers.insert("spot".into(), provider);
+    drop(guard);
+    let restored = dispatch_outcome(&harness, "GET", path, &headers, "");
+    assert_eq!(restored.status, 200);
+    assert_eq!(restored.body["providers"], json!({"spot":expected}));
+}
+
+#[test]
 fn the_catalog_routes_answer_with_the_declared_body_shapes() {
     let harness = catalog_harness();
     let headers = bearer("s3cret");
@@ -1160,5 +1199,80 @@ fn the_catalog_routes_still_require_the_runtime_token() {
         let outcome = dispatch_outcome(&harness, "GET", path, &plain(), "");
         assert_eq!(outcome.status, 401, "GET {path}");
         assert_eq!(outcome.body, error_body("unauthorized"), "GET {path}");
+    }
+}
+
+#[test]
+fn compute_jobs_track_the_original_execution_without_sharing_its_data() {
+    let harness = catalog_harness();
+    let headers_for = |token: &str, scope: char| {
+        let mut headers = bearer(token);
+        headers.insert(
+            "x-morpheus-job-scope",
+            scope.to_string().repeat(64).parse().unwrap(),
+        );
+        headers
+    };
+    let headers = headers_for("s3cret", 'a');
+    let read = |path: &str, headers: &http::HeaderMap| {
+        dispatch_outcome(&harness, "GET", path, headers, "")
+    };
+    let run = |body: &str, headers: &http::HeaderMap| {
+        dispatch_outcome(&harness, "POST", "/compute/execute", headers, body)
+    };
+    let path = "/compute/jobs/abc-123";
+    assert_eq!(read(path, &plain()).status, 401);
+    assert_eq!(read(path, &bearer("s3cret")).status, 400);
+    assert_eq!(read(path, &headers).status, 404);
+    assert_eq!(read("/mainnet/compute/jobs/abc-123", &headers).status, 400);
+    assert_eq!(
+        read("/compute/jobs/abc-123?network=mainnet", &headers).status,
+        400
+    );
+    let body =
+        r#"{"request_id":"abc-123","function":"hash.sha256","input":{"data":"private_value"}}"#;
+    let ordinary = run(body, &bearer("s3cret"));
+    assert_eq!(ordinary.status, 200);
+    assert_eq!(read(path, &headers).status, 404);
+    let tracked = run(body, &headers);
+    assert_eq!(tracked.status, 200, "{}", tracked.body);
+    assert_eq!(ordinary.body["result"], tracked.body["result"]);
+    assert!(tracked.body["result"]["digest"].is_string());
+    assert_eq!(run(body, &headers).status, 409);
+    assert_eq!(read(path, &headers_for("s3cret", 'b')).status, 404);
+    harness
+        .state
+        .overlay
+        .write()
+        .unwrap()
+        .set_runtime_token("other-token");
+    assert_eq!(read(path, &headers_for("other-token", 'a')).status, 404);
+    let result = read(path, &headers);
+    assert_eq!(result.body["status"], "completed");
+    assert!(result.body["result"].is_null());
+    assert_eq!(
+        run(
+            r#"{"function":"no_such_function","request_id":"failed-1"}"#,
+            &headers
+        )
+        .status,
+        400
+    );
+    assert_eq!(
+        read("/compute/jobs/failed-1", &headers).body["status"],
+        "failed"
+    );
+    let list = dispatch_outcome(&harness, "POST", "/testnet/compute/jobs", &headers, "{}").body;
+    assert_eq!(list["jobs"].as_array().unwrap().len(), 2);
+    assert_eq!(list["jobs"][0]["id"], "failed-1");
+    for secret in [
+        "no_such_function",
+        "private_value",
+        "other-token",
+        "digest",
+        "signature",
+        "error",
+    ] {
+        assert!(!list.to_string().contains(secret));
     }
 }

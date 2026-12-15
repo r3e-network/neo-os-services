@@ -269,3 +269,26 @@ fn aa_v4_opaque_network_preserves_all_deployment_assertions() {
         }
     }
 }
+
+#[test]
+fn job_detail_selects_exactly_one_network() {
+    let headers = http::HeaderMap::new();
+    let input = "/mainnet/compute/jobs/task1";
+    let selected = select_request("POST", input, &headers, "{}").unwrap();
+    assert_eq!(selected.network, "mainnet");
+    assert_eq!(selected.raw_url, "/compute/jobs/task1");
+    assert!(select_request("GET", "/mainnet/testnet/compute/jobs/task1", &headers, "").is_err());
+    assert!(select_request("GET", "/testnet/compute/jobs/task1/part", &headers, "").is_err());
+    assert!(select_request("POST", input, &headers, r#"{"network":"testnet"}"#).is_err());
+}
+
+#[test]
+fn price_detail_cannot_reselect_the_network() {
+    let headers = http::HeaderMap::new();
+    let input = "/mainnet/feeds/price/TWELVEDATA:NEO-USD";
+    let selected = select_request("GET", input, &headers, "").unwrap();
+    assert_eq!(selected.network, "mainnet");
+    assert_eq!(selected.raw_url, "/feeds/price/TWELVEDATA:NEO-USD");
+    assert!(select_request("GET", "/mainnet/testnet/feeds/price/NEO-USD", &headers, "").is_err());
+    assert!(select_request("POST", input, &headers, r#"{"network":"testnet"}"#).is_err());
+}

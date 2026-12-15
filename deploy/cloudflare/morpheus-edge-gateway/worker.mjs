@@ -11,22 +11,17 @@ import {
 import { buildPublicRuntimeStatusSnapshot } from '../../../packages/shared/src/public-runtime.js';
 import runtimeCatalog from '../../../apps/web/public/morpheus-runtime-catalog.json' with { type: 'json' };
 
-const CACHE_RULES = [
-  { match: (url, req) => req.method === 'GET' && url.pathname.endsWith('/health'), ttl: 15 },
-  { match: (url, req) => req.method === 'GET' && url.pathname.endsWith('/providers'), ttl: 60 },
-  {
-    match: (url, req) => req.method === 'GET' && url.pathname.endsWith('/feeds/catalog'),
-    ttl: 300,
-  },
-  {
-    match: (url, req) => req.method === 'GET' && url.pathname.endsWith('/oracle/public-key'),
-    ttl: 300,
-  },
-  {
-    match: (url, req) => req.method === 'GET' && /\/feeds\/price(?:\/|$)/.test(url.pathname),
-    ttl: 15,
-  },
-];
+// Upper bounds only. Origin freshness can be much shorter for an aging
+// observation, even when the public path and price have not changed.
+const PUBLIC_CACHE_LIMITS = new Map([
+  ['/api/runtime/health', 15],
+  ['/api/providers', 60],
+  ['/api/neodid/providers', 60],
+  ['/api/feeds/catalog', 300],
+  ['/api/oracle/public-key', 30],
+]);
+const PRICE_PATH = /^\/(?:feeds\/price|prices)\//;
+const STORED_AT = 'x-morpheus-edge-stored-at';
 
 const TURNSTILE_PROTECTED_PATHS = [
   '/paymaster/authorize',
@@ -185,7 +180,7 @@ function mapToAppBackendPath(forwardedPath, network) {
   if (p === '/providers') return `/api/providers${q}`;
   if (p === '/neodid/providers') return '/api/neodid/providers';
   if (p === '/feeds/catalog') return '/api/feeds/catalog';
-  if (p === '/feeds/status') return '/api/feeds/status';
+  if (p === '/feeds/status') return `/api/feeds/status${q}`;
   const feed = p.match(/^\/(?:feeds\/price|prices)\/(.+)$/);
   if (feed) {
     // The symbol segment is interpolated into the origin path, so restrict it to
@@ -193,7 +188,10 @@ function mapToAppBackendPath(forwardedPath, network) {
     // e.g. TWELVEDATA:NEO-USD). Rejecting '/' (and any other character) prevents
     // path traversal / origin-path injection; an out-of-charset symbol is treated
     // as an unsupported route (clean 503 rather than a forged origin request).
-    const symbol = feed[1];
+    // URL builders commonly encode the provider colon. Do not decode
+    // arbitrary escapes or let a symbol reach one of Next's static routes.
+    const symbol = feed[1].replace(/%3a/gi, ':');
+    if (symbol === 'catalog' || symbol === 'status') return null;
     if (!/^[A-Za-z0-9._:-]+$/.test(symbol)) return null;
     return `/api/feeds/${symbol}${q}`;
   }
@@ -280,8 +278,45 @@ function isTrustedAutomationRequest(request, env) {
   return matched;
 }
 
-function resolveCacheRule(url, request) {
-  return CACHE_RULES.find((rule) => rule.match(url, request)) || null;
+function publicCacheEntry(request, routing, appPath, originRequest) {
+  if (request.method !== 'GET') return null;
+  const path = appPath.split('?')[0];
+  const price = PRICE_PATH.test(routing.forwardedPath);
+  const limit = price ? 15 : PUBLIC_CACHE_LIMITS.get(path);
+  if (!limit) return null;
+  // Conditional, partial, explicitly uncached and personalized requests
+  // must reach the origin. Never copy its injected credentials into a key.
+  const headers = request.headers;
+  if (
+    [
+      'authorization',
+      'cookie',
+      'x-api-key',
+      'x-morpheus-runtime-token',
+      'range',
+      'if-none-match',
+      'if-modified-since',
+      'if-unmodified-since',
+      'if-match',
+    ].some((name) => headers.has(name)) ||
+    /(?:no-store|no-cache|max-age\s*=\s*0\b)/i.test(headers.get('cache-control') || '')
+  ) {
+    return null;
+  }
+
+  // Use the resolved network and effective Web target. A default-network
+  // change must not reuse an entry for another chain. Both price spellings
+  // and a URL-encoded provider colon hit the same representation.
+  const key = new URL(request.url);
+  key.pathname = '/__morpheus/v2/' + routing.network + path;
+  key.search = new URL(originRequest.url).search;
+  key.searchParams.sort();
+  return {
+    request: new Request(key, { headers }),
+    network: routing.network,
+    limit,
+    requireBudget: price || path === '/api/oracle/public-key',
+  };
 }
 
 async function verifyTurnstile(request, env) {
@@ -477,8 +512,31 @@ function decorateGatewayResponse(response, routing, routeKey) {
   return response;
 }
 
-async function enforceHealthNetwork(response, routing) {
-  if (routing.forwardedPath !== '/health' || !response.ok) return response;
+async function enforceOriginNetwork(response, routing, appPath) {
+  if (appPath.startsWith('/api/feeds/status?') && (response.ok || response.status === 304)) {
+    // Current Web publishes the snapshot's network even on 304. During
+    // rolling upgrades, read the network from older 200 responses once.
+    let actual = response.headers.get('x-morpheus-network');
+    if (!actual && response.status === 200) {
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      actual = body?.network;
+    }
+    if (actual === routing.network) return response;
+    void response.body?.cancel().catch(() => {});
+    return json(
+      503,
+      {
+        error: 'feed_network_mismatch',
+        requested_network: routing.network,
+        actual_network: NETWORK_LABELS.has(actual) ? actual : null,
+      },
+      { 'cache-control': 'no-store' }
+    );
+  }
+  if (!appPath.startsWith('/api/runtime/health?') || !response.ok) return response;
 
   const body = await response
     .clone()
@@ -611,13 +669,84 @@ function deriveCatalogCapabilities(catalog) {
   };
 }
 
-// True when the origin explicitly told us not to store this answer. Covers the
-// stale-feed envelope (`x-morpheus-feed-stale: 1`) and any origin route that
-// sets `no-store`/`private` itself.
-function originForbidsCaching(response) {
-  if (trimString(response.headers.get('x-morpheus-feed-stale')) === '1') return true;
-  const directive = trimString(response.headers.get('cache-control')).toLowerCase();
-  return directive.includes('no-store') || directive.includes('private');
+// Honor both browser and shared-cache constraints. When a response has
+// already aged upstream, publishing its original budget again would extend
+// the usable life of a quote or of a rotated public key.
+function cacheSeconds(response, entry, now, storedAt) {
+  if (!entry || response.status !== 200) return 0;
+  const headers = response.headers;
+  if (
+    headers.has('set-cookie') ||
+    headers.get('vary') === '*' ||
+    headers.get('x-morpheus-feed-stale') === '1' ||
+    headers.has('x-morpheus-upstream-status')
+  ) {
+    return 0;
+  }
+  let limit = entry.limit;
+  let explicit = false;
+  for (const directive of (headers.get('cache-control') || '').split(',')) {
+    const field = directive.trim();
+    if (/^(no-store|private|no-cache)\b/i.test(field)) return 0;
+    if (!/^(?:s-maxage|max-age)\b/i.test(field)) continue;
+    const match = /^(?:s-maxage|max-age)\s*=\s*(?:"(\d+)"|(\d+))$/i.exec(field);
+    if (!match) return 0;
+    explicit = true;
+    limit = Math.min(limit, Number(match[1] || match[2]));
+  }
+  if (!explicit && entry.requireBudget) return 0;
+  // A stored entry already has the origin's remaining TTL at insertion.
+  // Do not subtract the same upstream Age again on a cache hit.
+  if (storedAt !== undefined) return Math.max(0, limit - (now - storedAt) / 1000);
+
+  const age = headers.get('age') ?? '0';
+  if (!/^\d+$/.test(age)) return 0;
+  const date = Date.parse(headers.get('date') || '');
+  const elapsed = Number.isFinite(date) ? Math.floor((now - date) / 1000) : 0;
+  return Math.max(0, limit - Math.max(elapsed, Number(age)));
+}
+
+function setCacheControl(response, remaining) {
+  const seconds = Math.floor(remaining);
+  response.headers.set('cache-control', seconds > 0 ? `public, max-age=${seconds}` : 'no-store');
+}
+
+async function readPublicCache(entry) {
+  try {
+    const cached = await caches.default.match(entry.request);
+    if (!cached) return null;
+    const now = Date.now();
+    const stored = Number(cached.headers.get(STORED_AT));
+    // The Cache API need not attach Age. Never restart max-age on a hit.
+    const ttl = cacheSeconds(cached, entry, now, stored);
+    if (
+      !cached.headers.has(STORED_AT) ||
+      !Number.isFinite(stored) ||
+      stored > now ||
+      cached.headers.get('x-morpheus-network') !== entry.network ||
+      ttl <= 0
+    ) {
+      void cached.body?.cancel().catch(() => {});
+      return null;
+    }
+    const result = new Response(cached.body, cached);
+    result.headers.delete(STORED_AT);
+    setCacheControl(result, ttl);
+    return result;
+  } catch {
+    // The optional edge cache must not take the origin read down with it.
+    return null;
+  }
+}
+
+async function writePublicCache(entry, response, now) {
+  const copy = response.clone();
+  copy.headers.set(STORED_AT, String(now));
+  try {
+    await caches.default.put(entry.request, copy);
+  } catch {
+    void copy.body?.cancel().catch(() => {});
+  }
 }
 
 export default {
@@ -724,19 +853,12 @@ export default {
                   : routing.forwardedPath.endsWith('/oracle/smart-fetch')
                     ? 'oracle-query'
                     : routing.forwardedPath.endsWith('/feeds/price') ||
-                        /\/feeds\/price\//.test(routing.forwardedPath)
+                        PRICE_PATH.test(routing.forwardedPath)
                       ? 'feeds-price'
                       : 'origin';
 
     const rateLimited = await applyNativeRateLimit(request, env, routeKey);
     if (rateLimited) return rateLimited;
-
-    const cacheRule = resolveCacheRule(url, request);
-    const cache = caches.default;
-    if (cacheRule) {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-    }
 
     // Confidential reveal/decrypt: proxy to the attested box (the in-TEE worker
     // self-gates recipient/time-lock access), supplying the box runtime token.
@@ -792,6 +914,9 @@ export default {
     // than proxying the retired origin.
     const appPath = mapToAppBackendPath(routing.forwardedPath, routing.network);
     if (appPath === null) {
+      const legacyTransaction = ['/relay/transaction', '/txproxy/invoke'].includes(
+        routing.forwardedPath
+      );
       return decorateGatewayResponse(
         json(
           503,
@@ -799,7 +924,9 @@ export default {
             error: 'runtime_route_unavailable',
             network: routing.network,
             route: routing.forwardedPath,
-            message: `This oracle route requires the full runtime (restoration in progress). ${PUBLIC_ROUTE_HINT}`,
+            message: legacyTransaction
+              ? 'This historical worker route is unavailable on the public gateway. No transaction was submitted.'
+              : `This oracle route requires the full runtime (restoration in progress). ${PUBLIC_ROUTE_HINT}`,
           },
           { 'cache-control': 'no-store' }
         ),
@@ -809,6 +936,11 @@ export default {
     }
 
     const originRequest = buildOriginRequest(request, env, routing, appPath);
+    const entry = publicCacheEntry(request, routing, appPath, originRequest);
+    if (entry) {
+      const cached = await readPublicCache(entry);
+      if (cached) return cached;
+    }
     const originTimeoutMs = resolveOriginTimeoutMs(
       env.MORPHEUS_EDGE_ORIGIN_TIMEOUT_MS,
       DEFAULT_PROXY_TIMEOUT_MS
@@ -840,6 +972,7 @@ export default {
       );
     }
     if (originResponse.status >= 520) {
+      void originResponse.body?.cancel().catch(() => {});
       return json(
         503,
         {
@@ -851,25 +984,17 @@ export default {
         { 'cache-control': 'no-store' }
       );
     }
-    const networkCheckedResponse = await enforceHealthNetwork(originResponse, routing);
+    const networkCheckedResponse = await enforceOriginNetwork(originResponse, routing, appPath);
     const response = new Response(networkCheckedResponse.body, networkCheckedResponse);
     response.headers.set('x-morpheus-edge', 'cloudflare');
     response.headers.set('x-morpheus-route', routeKey);
     response.headers.set('x-morpheus-network', routing.network);
 
-    // `response.ok` is not sufficient to decide cacheability. The feed origin
-    // answers a STALE quote with HTTP 200 on purpose — the diagnostic body
-    // (age_seconds, stale_record) has to stay readable — and marks it
-    // `cache-control: no-store` + `x-morpheus-feed-stale: 1`. Keying off `ok`
-    // alone overwrote that with `public, max-age=15` and edge-cached it, which
-    // pinned a stale price for every caller and defeated the origin's staleness
-    // envelope. Honour an explicit origin no-store instead of overriding it.
-    if (cacheRule && networkCheckedResponse.ok && !originForbidsCaching(networkCheckedResponse)) {
-      response.headers.set('cache-control', `public, max-age=${cacheRule.ttl}`);
-      ctx.waitUntil(cache.put(request, response.clone()));
-    } else {
-      response.headers.set('cache-control', 'no-store');
-    }
+    const now = Date.now();
+    const ttl = cacheSeconds(response, entry, now);
+    response.headers.delete(STORED_AT);
+    setCacheControl(response, ttl);
+    if (ttl) ctx.waitUntil(writePublicCache(entry, response, now));
 
     return response;
   },

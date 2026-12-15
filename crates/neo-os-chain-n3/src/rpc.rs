@@ -19,6 +19,14 @@ use crate::HttpTransport;
 pub const RPC_TIMEOUT_MS: u64 = 30_000;
 pub const GAS_CONTRACT_HASH: &str = "0xd2a4cff31913016155e38e474a2c06d08be276cf";
 
+pub(crate) fn strip_hash_prefix(value: &str) -> &str {
+    let trimmed = value.trim();
+    trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed)
+}
+
 /// An RPC failure: the fully formatted message (JS `Error` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NeoRpcError(pub String);
@@ -30,6 +38,14 @@ impl std::fmt::Display for NeoRpcError {
 }
 
 impl std::error::Error for NeoRpcError {}
+
+/// A single synchronous confirmation pass. Snapshot the configured order
+/// once per confirmation so concurrent promotions cannot starve a backup.
+pub(crate) struct ConfirmationPoll<'a> {
+    pub urls: &'a [String],
+    pub remaining_ms: &'a dyn Fn() -> u64,
+    pub prefer_primary: bool,
+}
 
 /// Guarded + failover JSON-RPC client. `T` is the injected transport.
 pub struct NeoRpcClient<T: HttpTransport> {
@@ -92,15 +108,48 @@ impl<T: HttpTransport> NeoRpcClient<T> {
     /// `neoRpcCall`: fail over the configured URLs in order; promote the URL
     /// that answered to the front.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, NeoRpcError> {
-        let urls = self.urls.lock().expect("urls lock").clone();
+        self.call_with(method, params, Ok)
+    }
+
+    // For snapshot reads the caller may require more than a valid envelope.
+    // Complete decoding before promoting a node or advancing a scan cursor.
+    pub(crate) fn call_with<R>(
+        &self,
+        method: &str,
+        params: Value,
+        decode: impl Fn(Value) -> Result<R, String>,
+    ) -> Result<R, NeoRpcError> {
+        self.call_with_failover(method, params, None, decode)
+    }
+
+    fn call_with_failover<R>(
+        &self,
+        method: &str,
+        params: Value,
+        poll: Option<ConfirmationPoll<'_>>,
+        decode: impl Fn(Value) -> Result<R, String>,
+    ) -> Result<R, NeoRpcError> {
+        let current;
+        let urls = if let Some(poll) = &poll {
+            poll.urls
+        } else {
+            current = self.urls();
+            &current
+        };
         if urls.is_empty() {
             return Err(NeoRpcError(format!(
                 "Neo RPC {method} failed: no RPC endpoint configured"
             )));
         }
 
+        let body =
+            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
         let mut last_error: Option<String> = None;
-        for rpc_url in &urls {
+        let mut attempts = 0;
+        for (index, rpc_url) in urls.iter().enumerate() {
+            if index > 0 && poll.as_ref().is_some_and(|p| (p.remaining_ms)() == 0) {
+                break;
+            }
             if self.enforce_ssrf {
                 if let SsrfDecision::Rejected(reason) =
                     classify_url(rpc_url, &crate::ssrf::SystemResolve)
@@ -111,14 +160,35 @@ impl<T: HttpTransport> NeoRpcClient<T> {
                     continue;
                 }
             }
-            let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            // Recheck after name resolution. Reserve time for each backup
+            // and redistribute any unused time when a node fails quickly.
+            let budget = poll.as_ref().map(|p| (p.remaining_ms)());
+            if budget == Some(0) && index > 0 {
+                break;
+            }
+            let timeout = budget.map(|ms| {
+                let count = (urls.len() - index) as u64;
+                // With no time for a second poll, give the preferred node
+                // two shares and still reserve one for every fallback.
+                if index == 0 && poll.as_ref().is_some_and(|p| p.prefer_primary) {
+                    (ms.saturating_mul(2) / (count + 1)).max(1)
+                } else {
+                    (ms / count).max(1)
+                }
+            });
+            attempts += 1;
             let call = if self.local_chain {
                 // Recheck before I/O as well as at construction.
                 validate_local_chain_context("", 894710606).map_err(NeoRpcError)?;
                 validate_local_chain_url(rpc_url).map_err(NeoRpcError)?;
-                self.transport.post_local(rpc_url, &body.to_string())
+                match timeout {
+                    Some(ms) => self.transport.post_local_with_timeout(rpc_url, &body, ms),
+                    None => self.transport.post_local(rpc_url, &body),
+                }
+            } else if let Some(ms) = timeout {
+                self.transport.post_with_timeout(rpc_url, &body, ms)
             } else {
-                self.transport.post(rpc_url, &body.to_string())
+                self.transport.post(rpc_url, &body)
             };
             let (status, raw_body) = match call {
                 Ok(pair) => pair,
@@ -127,7 +197,7 @@ impl<T: HttpTransport> NeoRpcClient<T> {
                     continue;
                 }
             };
-            let parsed: Value = match serde_json::from_str(&raw_body) {
+            let mut parsed: Value = match serde_json::from_str(&raw_body) {
                 Ok(value) => value,
                 Err(_) => {
                     last_error = Some(format_neo_rpc_error(
@@ -149,11 +219,32 @@ impl<T: HttpTransport> NeoRpcClient<T> {
                 last_error = Some(format_neo_rpc_error(method, rpc_url, status, &detail));
                 continue;
             }
-            match validate_rpc_response(&parsed, &body["id"]) {
-                Ok(result) => {
-                    self.promote(rpc_url);
-                    return Ok(result.clone());
+            match validate_rpc_response(&parsed, &json!(1)) {
+                // A backup can refuse a duplicate after the first node
+                // accepted it but lost its reply. Do not turn that into
+                // a definitive refusal, promote the backup, or send again.
+                Ok(Value::Bool(false)) if method == "sendrawtransaction" && attempts > 1 => {
+                    return Err(NeoRpcError(
+                        "sendrawtransaction outcome unknown after a fallback refusal".into(),
+                    ));
                 }
+                Ok(result) if method == "getblockcount" && block_count(result).is_none() => {
+                    last_error = Some(format_neo_rpc_error(
+                        method,
+                        rpc_url,
+                        status,
+                        "expected a positive uint32 block count",
+                    ));
+                }
+                Ok(_) => match decode(parsed["result"].take()) {
+                    Ok(result) => {
+                        self.promote(rpc_url);
+                        return Ok(result);
+                    }
+                    Err(detail) => {
+                        last_error = Some(format_neo_rpc_error(method, rpc_url, status, &detail));
+                    }
+                },
                 Err(detail) => {
                     last_error = Some(format_neo_rpc_error(method, rpc_url, status, detail));
                 }
@@ -166,13 +257,9 @@ impl<T: HttpTransport> NeoRpcClient<T> {
 
     fn promote(&self, rpc_url: &str) {
         let mut urls = self.urls.lock().expect("urls lock");
-        let mut next = vec![rpc_url.to_string()];
-        for url in urls.iter() {
-            if url != rpc_url && !next.contains(url) {
-                next.push(url.clone());
-            }
+        if let Some(index) = urls.iter().position(|url| url == rpc_url) {
+            urls[..=index].rotate_right(1);
         }
-        *urls = next;
     }
 
     // ---- typed wrappers (the relayer's actual surface) ----
@@ -181,10 +268,7 @@ impl<T: HttpTransport> NeoRpcClient<T> {
     /// the caller's concern; this returns the raw count as JS would see it).
     pub fn get_block_count(&self) -> Result<u32, NeoRpcError> {
         let value = self.call("getblockcount", json!([]))?;
-        value
-            .as_u64()
-            .map(|count| count.min(u32::MAX as u64) as u32)
-            .ok_or_else(|| NeoRpcError("Neo RPC getblockcount returned a non-number".into()))
+        block_count(&value).ok_or_else(|| NeoRpcError("invalid block count".into()))
     }
 
     /// `getblock {height, 1}` — verbose: headers + tx bodies (no notifications).
@@ -194,7 +278,39 @@ impl<T: HttpTransport> NeoRpcClient<T> {
 
     /// `getapplicationlog {txHash}`.
     pub fn get_application_log(&self, tx_hash: &str) -> Result<Value, NeoRpcError> {
-        self.call("getapplicationlog", json!([tx_hash]))
+        self.get_application_log_with(tx_hash, Ok)
+    }
+
+    /// Check the transaction before either a scan or confirmation can accept
+    /// the result and promote its node. Scans allow an omitted ID, but
+    /// transaction_execution_polled requires one for a terminal result.
+    pub(crate) fn get_application_log_with<R>(
+        &self,
+        tx_hash: &str,
+        decode: impl Fn(Value) -> Result<R, String>,
+    ) -> Result<R, NeoRpcError> {
+        self.get_application_log_polled(tx_hash, None, decode)
+    }
+
+    pub(crate) fn get_application_log_polled<R>(
+        &self,
+        tx_hash: &str,
+        poll: Option<ConfirmationPoll<'_>>,
+        decode: impl Fn(Value) -> Result<R, String>,
+    ) -> Result<R, NeoRpcError> {
+        let expected = strip_hash_prefix(tx_hash);
+        self.call_with_failover("getapplicationlog", json!([tx_hash]), poll, |log| {
+            if let Some(id) = log.get("txid") {
+                if !id.as_str().is_some_and(|value| {
+                    !expected.is_empty() && strip_hash_prefix(value).eq_ignore_ascii_case(expected)
+                }) {
+                    return Err("wrong application log transaction".into());
+                }
+            } else if log.get("blockhash").is_some() {
+                return Err("expected a transaction application log, got a block".into());
+            }
+            decode(log)
+        })
     }
 
     /// `invokefunction {contract, method, params}`.
@@ -209,31 +325,42 @@ impl<T: HttpTransport> NeoRpcClient<T> {
 
     /// `sendrawtransaction {base64}` — true when the node accepted it.
     pub fn send_raw_transaction(&self, signed_base64: &str) -> Result<bool, NeoRpcError> {
-        let value = self.call("sendrawtransaction", json!([signed_base64]))?;
-        // NeoGo returns the accepted hash. Keep the legacy public-client
-        // response contract unchanged; this shape is needed by the local seam.
-        if self.local_chain
-            && value
-                .get("hash")
-                .and_then(Value::as_str)
-                .is_some_and(|hash| {
-                    hash.strip_prefix("0x").is_some_and(|hex| {
-                        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        self.call_with("sendrawtransaction", json!([signed_base64]), |value| {
+            // NeoGo returns the accepted hash. Keep the legacy public-client
+            // response contract unchanged; this shape is needed by the local seam.
+            if self.local_chain
+                && value
+                    .get("hash")
+                    .and_then(Value::as_str)
+                    .is_some_and(|hash| {
+                        hash.strip_prefix("0x").is_some_and(|hex| {
+                            hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
                     })
-                })
-        {
-            return Ok(true);
-        }
-        value
-            .as_bool()
-            .ok_or_else(|| NeoRpcError("sendrawtransaction returned a non-boolean result".into()))
+            {
+                return Ok(true);
+            }
+            value
+                .as_bool()
+                .ok_or_else(|| "sendrawtransaction returned a non-boolean result".into())
+        })
     }
 
     /// `calculatenetworkfee {base64}` — returns the raw `networkfee` field.
     pub fn calculate_network_fee(&self, signed_base64: &str) -> Result<u128, NeoRpcError> {
-        let value = self.call("calculatenetworkfee", json!([signed_base64]))?;
-        parse_u128_field(&value, "networkfee")
-            .ok_or_else(|| NeoRpcError("calculatenetworkfee response had no networkfee".into()))
+        self.calculate_network_fee_with(signed_base64, Ok)
+    }
+
+    pub(crate) fn calculate_network_fee_with<R>(
+        &self,
+        signed_base64: &str,
+        decode: impl Fn(u128) -> Result<R, String>,
+    ) -> Result<R, NeoRpcError> {
+        self.call_with("calculatenetworkfee", json!([signed_base64]), |value| {
+            let raw = parse_u128_field(&value, "networkfee")
+                .ok_or("calculatenetworkfee response had no networkfee")?;
+            decode(raw)
+        })
     }
 
     /// `getcontractstate {contract}`.
@@ -274,6 +401,13 @@ pub fn validate_local_chain_context(node_env: &str, network_magic: u32) -> Resul
         return Err("local-chain requires testnet magic 894710606".into());
     }
     Ok(())
+}
+
+// Count includes genesis. Reject invalid results while failover is still possible.
+fn block_count(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?)
+        .ok()
+        .filter(|count| *count > 0)
 }
 
 fn validate_rpc_response<'a>(
@@ -530,6 +664,38 @@ mod tests {
                 urls
             };
             assert_eq!(client.urls(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_block_counts_before_promoting_endpoints() {
+        for result in [
+            json!(0),
+            json!(-1),
+            json!(null),
+            json!("1"),
+            json!(1.5),
+            json!(4294967296_u64),
+        ] {
+            let urls = vec![
+                "https://primary.example".to_string(),
+                "https://fallback.example".to_string(),
+            ];
+            let client = NeoRpcClient::new(
+                FailoverTransport {
+                    fallback: json!({"jsonrpc":"2.0", "id":1,"result":result}),
+                    calls: Mutex::new(Vec::new()),
+                },
+                urls.clone(),
+                false,
+            )
+            .unwrap();
+            assert!(client.get_block_count().is_err());
+            assert_eq!(client.urls(), urls);
+        }
+        for count in [1, u32::MAX] {
+            let client = client_with_response(json!({"jsonrpc":"2.0","id":1,"result":count}));
+            assert_eq!(client.get_block_count().unwrap(), count);
         }
     }
 

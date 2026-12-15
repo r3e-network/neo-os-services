@@ -22,7 +22,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use neo_os_relayer_store::delivery::{DeliveryJob, DeliveryStore};
+use neo_os_relayer_store::delivery::{DeliveryJob, DeliveryStatus, DeliveryStore};
 use neo_os_relayer_store::{HttpTransport, SupabaseClient};
 use serde_json::{json, Value};
 
@@ -240,9 +240,9 @@ fn status_for(code: SponsorCode) -> u16 {
 /// and charges nothing.
 ///
 /// Stage writes go through `morpheus_delivery_transition`, which requires the
-/// caller to hold the job's lease. [`DbSponsorJournal`] takes that lease on
-/// reservation so a request can finish its own commit protocol, exactly as the
-/// relayer's claim loop does.
+/// caller to hold the job's lease. Terminal replays need no lease. Live
+/// requests may take only their own reservation, never a different job
+/// that happens to share the same fee payer.
 pub struct DbSponsorJournal<T: HttpTransport> {
     pub client: SupabaseClient<T>,
     pub owner: String,
@@ -268,29 +268,75 @@ impl<T: HttpTransport> DbSponsorJournal<T> {
 
 impl<T: HttpTransport> SponsorJournal for DbSponsorJournal<T> {
     fn reserve(&self, reservation: &Reservation) -> Result<SponsorJob, JournalError> {
-        let now_ms = self.now_ms();
-        let job = self
-            .store()
-            .sponsor_reserve(reservation, now_ms)
+        let account = self
+            .account_scope
+            .strip_prefix("0x")
+            .unwrap_or(&self.account_scope);
+        if reservation.network != self.client.config().network
+            || !reservation
+                .account
+                .eq_ignore_ascii_case(&format!("0x{account}"))
+        {
+            return Err(JournalError::Refused(
+                "sponsor account or network mismatch".into(),
+            ));
+        }
+        let store = self.store();
+        let job = store
+            .sponsor_reserve(reservation, self.now_ms())
             .map_err(classify)?;
-        let claimed = self
-            .store()
-            .claim(
-                "neo_n3",
-                &self.account_scope,
-                &self.owner,
-                self.lease_ms,
-                now_ms,
-                &["sponsor"],
-            )
-            .map_err(classify)?
-            .filter(|claimed| claimed.job_key == job.job_key)
-            .ok_or_else(|| {
-                JournalError::Refused(
-                    "the reserved sponsor job could not be leased for its own commit".to_string(),
+        let status = job.status;
+        let job = checked_sponsor_job(
+            job,
+            &reservation.contract,
+            &reservation.intent,
+            reservation.fee_ceiling_units,
+        )?;
+        if matches!(
+            status,
+            DeliveryStatus::Completed | DeliveryStatus::DeadLetter
+        ) {
+            return Ok(job);
+        }
+        if status != DeliveryStatus::ReconcileRequired {
+            if let Some(claimed) = store
+                .sponsor_claim(
+                    &job.job_key,
+                    &reservation.account,
+                    &self.owner,
+                    self.lease_ms,
+                    self.now_ms(),
                 )
-            })?;
-        Ok(sponsor_job(claimed, reservation))
+                .map_err(classify)?
+            {
+                let claimed = checked_sponsor_job(
+                    claimed,
+                    &reservation.contract,
+                    &reservation.intent,
+                    reservation.fee_ceiling_units,
+                )?;
+                if claimed.generation <= job.generation
+                    || (job.journal.get("signed").is_some()
+                        && job.journal["signed"] != claimed.journal["signed"])
+                {
+                    return Err(JournalError::Refused(
+                        "stale or inconsistent sponsor lease".into(),
+                    ));
+                }
+                return Ok(claimed);
+            }
+        }
+        // A signed job in backoff or under another worker's lease remains
+        // pending. Never send, stage or invent a receipt without the lease.
+        if let Some(signed) = job.signed() {
+            return Err(JournalError::Pending {
+                journal_id: job.job_key,
+                tx_hash: signed.tx_hash,
+            });
+        }
+        Err(JournalError::Refused(
+            "the reserved sponsor job could not be leased for its own commit".into(),
+        ))
     }
 
     fn stage(&self, job: &SponsorJob, op: &str, data: Value) -> Result<SponsorJob, JournalError> {
@@ -305,39 +351,158 @@ impl<T: HttpTransport> SponsorJournal for DbSponsorJournal<T> {
             contract: job.contract.clone(),
             chain: "neo_n3".to_string(),
         };
-        let updated = self
-            .store()
-            .sponsor_stage(
-                &durable,
+        let store = self.store();
+        let write = |row: &DeliveryJob| {
+            store.sponsor_stage(
+                row,
                 &self.owner,
                 op,
-                data,
+                data.clone(),
                 self.lease_ms,
                 self.now_ms(),
             )
+        };
+        let check = |row: DeliveryJob, generation: u64| {
+            if row.job_key != job.job_key
+                || row.generation != generation
+                || (job.journal.get("signed").is_some()
+                    && row.journal["signed"] != job.journal["signed"])
+            {
+                return Err(JournalError::Refused(
+                    "inconsistent sponsor stage identity".into(),
+                ));
+            }
+            checked_sponsor_job(row, &job.contract, &job.intent, job.fee_ceiling_units)
+        };
+        match write(&durable) {
+            Ok(updated) => return check(updated, job.generation),
+            Err(error)
+                if matches!(op, "completed" | "faulted" | "retry")
+                    && job.signed().is_some()
+                    && lease_lost(&error) => {}
+            Err(error) => return Err(classify(error)),
+        }
+
+        // The original signed stage was committed before the send. Recover
+        // only its final write, never restart the request or send again.
+        let account = job.intent["sponsor_account"]
+            .as_str()
+            .ok_or_else(|| JournalError::Refused("missing sponsor account".into()))?;
+        let mut generation = job.generation;
+        if let Some(claim) = store
+            .sponsor_claim(
+                &job.job_key,
+                account,
+                &self.owner,
+                self.lease_ms,
+                self.now_ms(),
+            )
+            .map_err(classify)?
+        {
+            if claim.generation <= generation || claim.status != DeliveryStatus::BroadcastUnknown {
+                return Err(JournalError::Refused(
+                    "invalid sponsor recovery lease".into(),
+                ));
+            }
+            generation = claim.generation;
+            check(claim.clone(), generation)?;
+            match write(&claim) {
+                Ok(updated) => return check(updated, generation),
+                Err(error) if lease_lost(&error) => {}
+                Err(error) => return Err(classify(error)),
+            }
+        }
+
+        // Another owner may have settled the transaction in the meantime.
+        // After one failed recovery, only read its durable answer.
+        let current = store
+            .lookup(&job.job_key, self.now_ms())
             .map_err(classify)?;
-        Ok(SponsorJob {
-            job_key: updated.job_key,
-            generation: updated.generation,
-            status: updated.status.as_str().to_string(),
-            journal: updated.journal,
-            intent: job.intent.clone(),
-            contract: job.contract.clone(),
-            fee_ceiling_units: job.fee_ceiling_units,
+        if current.generation < generation {
+            return Err(JournalError::Refused("stale sponsor lookup".into()));
+        }
+        let status = current.status;
+        let latest = current.generation;
+        let current = check(current, latest)?;
+        if matches!(
+            status,
+            DeliveryStatus::Completed | DeliveryStatus::DeadLetter
+        ) {
+            return Ok(current);
+        }
+        let signed = current
+            .signed()
+            .ok_or_else(|| JournalError::Refused("missing signed sponsor job".into()))?;
+        Err(JournalError::Pending {
+            journal_id: current.job_key,
+            tx_hash: signed.tx_hash,
         })
     }
 }
 
-fn sponsor_job(job: DeliveryJob, reservation: &Reservation) -> SponsorJob {
-    SponsorJob {
+// Only the transition's explicit lease fence permits a recovery attempt.
+// Validation errors and transport failures remain ordinary store refusals.
+fn lease_lost(error: &str) -> bool {
+    let Some(start) = error.find('{') else {
+        return error == "delivery lease lost";
+    };
+    serde_json::from_str::<Value>(&error[start..])
+        .is_ok_and(|body| body["code"] == "P0002" && body["message"] == "delivery lease lost")
+}
+
+fn checked_sponsor_job(
+    job: DeliveryJob,
+    contract: &str,
+    intent: &Value,
+    fee_ceiling_units: u64,
+) -> Result<SponsorJob, JournalError> {
+    if job.kind != "sponsor"
+        || job.chain != "neo_n3"
+        || job.contract != contract
+        || job.event.get("payload") != Some(intent)
+        || job.job_key.is_empty()
+        || !job.journal.is_object()
+        || (job.journal.get("receipt").is_some()
+            && !matches!(
+                job.status,
+                DeliveryStatus::Completed | DeliveryStatus::DeadLetter
+            ))
+    {
+        return Err(JournalError::Refused(
+            "unexpected sponsor reservation".into(),
+        ));
+    }
+    if job.journal.get("signed").is_some()
+        || matches!(
+            job.status,
+            DeliveryStatus::Signed
+                | DeliveryStatus::BroadcastUnknown
+                | DeliveryStatus::ReconcileRequired
+                | DeliveryStatus::Completed
+        )
+    {
+        let signed = &job.journal["signed"];
+        if !signed["raw"]
+            .as_str()
+            .is_some_and(|raw| !raw.trim().is_empty())
+            || !signed["tx_hash"]
+                .as_str()
+                .is_some_and(|hash| !hash.is_empty() && Some(hash) == intent["tx_hash"].as_str())
+        {
+            return Err(JournalError::Refused(
+                "signed sponsor transaction does not match reservation".into(),
+            ));
+        }
+    }
+    Ok(SponsorJob {
         job_key: job.job_key,
         generation: job.generation,
         status: job.status.as_str().to_string(),
         journal: job.journal,
-        intent: reservation.intent.clone(),
-        contract: reservation.contract.clone(),
-        fee_ceiling_units: reservation.fee_ceiling_units,
-    }
+        intent: intent.clone(),
+        contract: contract.to_string(),
+        fee_ceiling_units,
+    })
 }
 
 /// The store's refusals are SQLSTATE text. The two the caller can act on are

@@ -7,6 +7,13 @@ export async function proxyToOrigin(
   origin,
   { pathname, publicPrefix = '', headerTimeoutMs = UPSTREAM_HEADER_TIMEOUT_MS } = {}
 ) {
+  // A disconnected SSE caller should not start an upstream request or
+  // count as a failure of the MCP/Fura origin.
+  const cancelled = () => new Response(null, {
+    status: 499,
+    headers: { 'cache-control': 'no-store' },
+  });
+  if (request.signal.aborted) return cancelled();
   const incoming = new URL(request.url);
   const upstream = new URL(origin);
   upstream.pathname = pathname ?? incoming.pathname;
@@ -47,6 +54,7 @@ export async function proxyToOrigin(
       headers: responseHeaders,
     });
   } catch {
+    if (request.signal.aborted) return cancelled();
     return Response.json(
       { error: controller.signal.aborted ? 'upstream_timeout' : 'upstream_unavailable' },
       {

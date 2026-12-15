@@ -10,7 +10,10 @@ import {
   Terminal,
   Globe,
 } from 'lucide-react';
-import { NETWORKS } from '@/lib/onchain-data';
+import {
+  getNetworkPageConfig,
+  type NetworkPageProps,
+} from '@/components/dashboard/networkSelection';
 
 const oracleProviders = [
   {
@@ -197,7 +200,8 @@ const participationFlow = [
   '5. 用 callback 或通用测试 Consumer 读取结果，并检查 `verification.output_hash / attestation_hash / tee_attestation`。',
 ];
 
-export default function DocsUseCases() {
+export default async function DocsUseCases(props: NetworkPageProps) {
+  const network = await getNetworkPageConfig(props);
   return (
     <div className="fade-in">
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem' }}>
@@ -264,14 +268,14 @@ export default function DocsUseCases() {
         </div>
         <div style={{ marginTop: '1.25rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
           <Link
-            href="/docs/templates"
+            href={`/docs/templates?network=${network.networkKey}`}
             className="btn btn-secondary btn-sm"
             style={{ textDecoration: 'none' }}
           >
             Open Starter Templates
           </Link>
           <Link
-            href="/docs/studio"
+            href={`/docs/studio?network=${network.networkKey}`}
             className="btn btn-secondary btn-sm"
             style={{ textDecoration: 'none' }}
           >
@@ -546,9 +550,8 @@ export default function DocsUseCases() {
             </h3>
           </div>
           <p style={{ color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 0 }}>
-            Use the universal callback consumer on {NETWORKS.neo_n3.name}, submit a built-in
-            provider request, and inspect the callback result without deploying your own contract
-            first.
+            Use the universal callback consumer on {network.name}, submit a built-in provider
+            request, and inspect the callback result without deploying your own contract first.
           </p>
         </div>
         <div className="card-industrial" style={{ padding: '1.75rem' }}>

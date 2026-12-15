@@ -717,6 +717,13 @@ const DELIVERY_RPCS = {
     ['p_intent', 'jsonb'],
     ['p_fee_ceiling_units', 'bigint'],
   ],
+  sponsor_claim: [
+    ['p_network', 'text'],
+    ['p_account', 'text'],
+    ['p_job', 'text'],
+    ['p_owner', 'text'],
+    ['p_lease_ms', 'bigint'],
+  ],
   claim: [
     ['p_network', 'text'],
     ['p_chain', 'text'],

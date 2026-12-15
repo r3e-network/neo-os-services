@@ -1,15 +1,18 @@
 'use client';
 
 import Link from 'next/link';
+import type { NetworkKey } from '@/lib/networks';
 import { Lock, Cpu, Shield } from 'lucide-react';
 
 type CallbackReadbackPanelProps = {
+  network: NetworkKey;
   requestType: string;
   oracleHash: string;
   universalConsumer: string;
 };
 
 export function CallbackReadbackPanel({
+  network,
   requestType,
   oracleHash,
   universalConsumer,
@@ -57,7 +60,10 @@ export function CallbackReadbackPanel({
         <div>
           4. Verify <code>output_hash</code>, <code>attestation_hash</code>, and{' '}
           <code>tee_attestation.report_data</code> in{' '}
-          <Link href="/verifier" style={{ color: 'var(--neo-green)', textDecoration: 'none' }}>
+          <Link
+            href={`/verifier?network=${network}`}
+            style={{ color: 'var(--neo-green)', textDecoration: 'none' }}
+          >
             Attestation Verifier
           </Link>
           .

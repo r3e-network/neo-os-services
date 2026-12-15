@@ -7,13 +7,14 @@ import {
   DEFAULT_RETIRED_FEED_PAIRS,
   DOCUMENTED_FEED_PUSHER_INSTANCE,
   FEED_GAS_WARN_DEFAULT,
-  FEED_NETWORK_DEFAULTS,
   FEED_SLO_SECONDS,
+  FEED_WRITE_MODE_PER_PAIR,
   decodeGetAllFeedRecords,
   decodeNeoHash160,
   normalizeChainUnixTime,
   parseContractUpdateMethods,
   resolveFeedNetwork,
+  resolveFeedWriteMode,
   selectRpcsMatchingMagic,
 } from '../deploy/feed-pusher/lib-feed-network.mjs';
 import { invokeNeoFunctionViaCurlWithFallback } from './lib-feed-freshness.mjs';
@@ -130,6 +131,23 @@ const AWS_BLOCKER_CODES = Object.freeze({
   skipped: 'aws_inspection_skipped',
 });
 
+// An ABI probe can establish which calls the contract supports. It cannot
+// tell us whether the Rust relayer is deployed or why a quote stopped moving.
+function diagnoseWriterAbi(network, abi) {
+  const unknown = { operation: null, deployment_verified: false };
+  if (!abi?.probed) return { ...unknown, status: 'unprobed' };
+  try {
+    const mode = resolveFeedWriteMode(network, abi);
+    return {
+      status: 'supported',
+      operation: mode === FEED_WRITE_MODE_PER_PAIR ? 'updateFeed' : 'updateFeeds',
+      deployment_verified: false,
+    };
+  } catch {
+    return { ...unknown, status: 'incompatible' };
+  }
+}
+
 export function diagnoseFeedHealth({
   network,
   resolved,
@@ -175,35 +193,28 @@ export function diagnoseFeedHealth({
     );
   }
 
-  if (abi.probed && abi.has_update_feeds === false) {
-    rootCauses.push(
+  const writerAbi = diagnoseWriterAbi(network, abi);
+  if (writerAbi.status === 'incompatible') {
+    liveBlockers.push(
       cause(
-        'testnet_abi_missing_updateFeeds',
-        'confirmed',
-        `${network} contract 0x${resolved?.feed} exposes updateFeed but not updateFeeds; live writes need the testnet-only per-pair writer after deploy`,
-        { has_update_feed: abi.has_update_feed, methods: abi.methods }
+        'writer_abi_incompatible',
+        'live_blocker',
+        `${network} contract ABI does not match the writer policy for this network`,
+        { network, has_update_feed: abi.has_update_feed, has_update_feeds: abi.has_update_feeds }
       )
     );
   }
-
-  const defaultMainnet = resolveFeedNetwork({});
-  if (network === 'testnet' && defaultMainnet.feed === FEED_NETWORK_DEFAULTS.mainnet.feed) {
-    rootCauses.push(
-      cause(
-        'default_pusher_targets_mainnet',
-        'confirmed',
-        'feed-pusher.mjs without FEED_NETWORK=testnet still targets mainnet 0x03013f49… — a default install never writes this contract',
-        { default_feed: defaultMainnet.feed, testnet_feed: FEED_NETWORK_DEFAULTS.testnet.feed }
-      )
-    );
-  }
+  const writerHint =
+    writerAbi.operation === 'updateFeed'
+      ? '. Check the TestNet neo-os-relayer delivery log. Each updateFeed requires exactly one planned pair.'
+      : '';
 
   if (readable && active.length && activeStale.length === active.length) {
     rootCauses.push(
       cause(
         'all_active_pairs_beyond_slo',
         'confirmed',
-        `every active pair is older than the ${Math.round((pairs[0]?.slo_seconds || FEED_SLO_SECONDS) / 3600)}h SLO`,
+        `every active pair is older than the ${Math.round((pairs[0]?.slo_seconds || FEED_SLO_SECONDS) / 3600)}h SLO${writerHint}`,
         {
           active: active.length,
           newest: newest ? { pair: newest.bare_pair, age_seconds: newest.age_seconds } : null,
@@ -215,7 +226,7 @@ export function diagnoseFeedHealth({
       cause(
         'partial_active_pairs_beyond_slo',
         'confirmed',
-        `${activeStale.length}/${active.length} active pairs are older than the SLO`,
+        `${activeStale.length}/${active.length} active pairs are older than the SLO${writerHint}`,
         { stale_pairs: activeStale.map((row) => row.bare_pair) }
       )
     );
@@ -223,8 +234,7 @@ export function diagnoseFeedHealth({
 
   if (
     readable &&
-    abi.probed &&
-    abi.has_update_feeds === true &&
+    writerAbi.operation === 'updateFeeds' &&
     Number.isFinite(updaterGas) &&
     updaterGas >= gasWarn &&
     active.length > 0 &&
@@ -297,22 +307,12 @@ export function diagnoseFeedHealth({
     );
   }
 
-  if (network === 'testnet' && abi.probed && abi.has_update_feeds === false) {
-    liveBlockers.push(
-      cause(
-        'testnet_write_requires_deployed_updatefeed_writer',
-        'live_blocker',
-        'this checkout has a fail-closed testnet per-pair updateFeed writer, but local implementation does not make TestNet healthy until it is deployed onto a funded signer/writer host',
-        { writer: 'deploy/feed-pusher per_pair_update_feed', doc: 'docs/TESTNET-FEED-WRITER.md' }
-      )
-    );
-  }
-
   const ok = Boolean(readable) && activeStale.length === 0 && clockSkewRows.length === 0;
   return {
     ok,
     readable: Boolean(readable),
     unreadable_reason: unreadableReason,
+    writer_abi: writerAbi,
     root_causes: rootCauses,
     ruled_out: ruledOut,
     live_blockers: liveBlockers,

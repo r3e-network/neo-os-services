@@ -118,3 +118,19 @@ test('a healthy MCP stream stays open beyond the response-header deadline', asyn
   streamController.close();
   assert.equal(await response.text(), 'data: ready\n\n');
 });
+
+test('caller cancellation skips dispatch or interrupts a pending header wait', async (t) => {
+  const controller = new AbortController();
+  const fetchMock = t.mock.method(globalThis, 'fetch', (request) => new Promise((_, reject) => {
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
+  }));
+  const request = new Request('https://mcp.neoos.network/mcp', { signal: controller.signal });
+  const send = () => proxyToOrigin(request, 'https://mcp.n3index.dev');
+  const pending = send();
+  controller.abort();
+  for (const response of [await pending, await send()]) {
+    assert.equal(response.status, 499);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  }
+  assert.equal(fetchMock.mock.callCount(), 1);
+});

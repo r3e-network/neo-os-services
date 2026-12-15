@@ -1,0 +1,113 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.article p code {
+  display: inline-block;
+  vertical-align: baseline;
+  line-height: 1.45;
+}
+.article h3 code {
+  font-size: 0.92em;
+  color: #3f3199;
+  overflow-wrap: anywhere;
+}
+.outline {
+  grid-row: 1;
+  min-width: 0;
+  border: 1px solid var(--border-dim);
+  background: var(--bg-card);
+  border-radius: var(--ns-radius-sm);
+}
+.title {
+  display: none;
+}
+.outline button {
+  width: 100%;
+  min-height: 44px;
+  border: none;
+  background: none;
+  color: #4e36b9;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.7rem 1rem;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.outline button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.outline nav {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0.25rem 0.5rem 0.75rem;
+}
+.outline nav[data-open='false'] {
+  display: none;
+}
+.layout .outline a {
+  border-bottom: none;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: block;
+  padding: 0.6rem 0.35rem;
+  font-size: 0.9rem;
+  border-radius: 0.35rem;
+  color: var(--text-secondary);
+}
+.layout .outline a:hover,
+.layout .outline a[aria-current] {
+  background: #efedff;
+  color: #4935a2;
+}
+.layout .outline a[aria-current] {
+  font-weight: 650;
+}
+@media (min-width: 1280px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 13.5rem;
+    gap: 1.7rem;
+  }
+  .outline {
+    grid-column: 2;
+    position: sticky;
+    top: 100px;
+    border: 0;
+    background: none;
+  }
+  .title {
+    display: block;
+    text-transform: uppercase;
+    font: 700 0.76rem/1.5 var(--font-mono);
+    color: var(--text-secondary);
+    margin: 0.5rem 0 0.75rem 0.6rem;
+  }
+  .outline button {
+    display: none;
+  }
+  .outline nav,
+  .outline nav[data-open='false'] {
+    display: flex;
+    max-height: calc(100vh - 165px);
+    padding: 0;
+    scrollbar-width: thin;
+    border-left: 1px solid var(--border-dim);
+  }
+  .layout .outline a {
+    font-size: 0.82rem;
+    padding-top: 0.36rem;
+    padding-bottom: 0.36rem;
+  }
+}

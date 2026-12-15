@@ -129,3 +129,23 @@ export function getReadinessAccent(statuses: RuntimeStatus[], readyAccent = 'var
   if (statuses.some((status) => status.level === 'loading')) return 'var(--accent-blue)';
   return readyAccent;
 }
+
+// HTTP Date and generated_at share a server clock. Translate the remaining
+// lifetime to the device clock without renewing an older server snapshot.
+export function feeObservation(stamp: string | undefined, headers: Headers, now = Date.now()) {
+  const observed = Date.parse(stamp || '');
+  const server = Date.parse(headers.get('date') || '');
+  const age = Number(headers.get('age') || '0');
+  const reference = Number.isFinite(server) ? server : now;
+  const elapsed = Math.max(0, reference - observed) + age * 1000;
+  const ttl = 12_000;
+  if (
+    !Number.isSafeInteger(age) ||
+    age < 0 ||
+    !Number.isFinite(observed) ||
+    observed > reference + 1000 ||
+    elapsed >= ttl
+  )
+    return null;
+  return { observedAt: new Date(observed).toISOString(), until: now + ttl - elapsed };
+}

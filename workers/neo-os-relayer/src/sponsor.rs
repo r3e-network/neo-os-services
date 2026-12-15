@@ -249,7 +249,8 @@ pub struct SponsorAccepted {
     /// `None` when the outcome is unknown.
     pub vm_state: Option<String>,
     pub fee: SponsorFee,
-    /// True when nothing new was reserved, signed or sent for this request.
+    /// True when the journal already held the answer. A late receipt
+    /// observed and recorded during this request is a new result.
     pub replayed: bool,
 }
 
@@ -300,10 +301,11 @@ impl SponsorJob {
         Some(VmReceipt {
             tx_hash: receipt.get("tx_hash")?.as_str()?.to_string(),
             vm_state: receipt.get("vm_state")?.as_str()?.to_string(),
-            exception: receipt
-                .get("exception")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            exception: match receipt.get("exception") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => (!s.trim().is_empty()).then(|| s.clone()),
+                _ => return None,
+            },
         })
     }
 
@@ -324,6 +326,8 @@ pub enum JournalError {
     Conflict,
     /// A budget cap refused the reservation.
     BudgetExhausted,
+    /// Already signed and currently fenced by a lease or a retry delay.
+    Pending { journal_id: String, tx_hash: String },
     /// Anything else, including a lost lease or an unreachable store.
     Refused(String),
 }
@@ -333,6 +337,7 @@ impl std::fmt::Display for JournalError {
         match self {
             Self::Conflict => f.write_str("sponsor idempotency conflict"),
             Self::BudgetExhausted => f.write_str("sponsor budget exceeded"),
+            Self::Pending { .. } => f.write_str("signed sponsor job still pending"),
             Self::Refused(detail) => write!(f, "the delivery store refused the write: {detail}"),
         }
     }
@@ -356,6 +361,11 @@ pub trait SponsorSubmit {
     fn sign(&self, envelope_hex: &str) -> Result<SignedTx, String>;
     /// Send the journalled signed bytes and learn what happened.
     fn broadcast_and_confirm(&self, signed: &SignedTx) -> SubmitOutcome;
+    /// Check a prior attempt before resending the same signed bytes.
+    /// Ports without a separate read path retain their existing behavior.
+    fn observe_signed(&self, _signed: &SignedTx) -> Option<VmReceipt> {
+        None
+    }
 }
 
 impl<T: SponsorJournal + ?Sized> SponsorJournal for std::sync::Arc<T> {
@@ -373,6 +383,9 @@ impl<T: SponsorSubmit + ?Sized> SponsorSubmit for std::sync::Arc<T> {
     }
     fn broadcast_and_confirm(&self, signed: &SignedTx) -> SubmitOutcome {
         (**self).broadcast_and_confirm(signed)
+    }
+    fn observe_signed(&self, signed: &SignedTx) -> Option<VmReceipt> {
+        (**self).observe_signed(signed)
     }
 }
 
@@ -502,115 +515,149 @@ impl<J: SponsorJournal, S: SponsorSubmit> SponsorApi<J, S> {
                     intent_code: None,
                 })
             }
+            Err(JournalError::Pending {
+                journal_id,
+                tx_hash,
+            }) => {
+                return SponsorResult::Accepted(SponsorAccepted {
+                    code: SponsorCode::SubmissionUnknown,
+                    journal_id,
+                    tx_hash,
+                    vm_state: None,
+                    fee,
+                    replayed: true,
+                })
+            }
             Err(JournalError::Refused(detail)) => {
                 return SponsorResult::Refused(journal_refused(detail))
             }
         };
 
-        self.run(&job, &envelope, &fee, &decision)
+        self.run(job, &envelope, &fee, &decision)
     }
 
     /// Finish the job the reservation produced. Every path here is a resume:
     /// the journal decides what is left to do, and nothing is done twice.
     fn run(
         &self,
-        job: &SponsorJob,
+        mut job: SponsorJob,
         envelope: &UnsignedTx,
         fee: &SponsorFee,
         decision: &SponsorableIntent,
     ) -> SponsorResult {
-        let journal_id = job.job_key.clone();
-
-        // A completed intent is replayed from the journal and never re-sent.
-        if let Some(receipt) = job.receipt() {
-            return SponsorResult::Accepted(SponsorAccepted {
-                code: receipt_code(&receipt.vm_state),
-                journal_id,
-                tx_hash: receipt.tx_hash,
-                vm_state: Some(receipt.vm_state),
-                fee: fee.clone(),
-                replayed: true,
-            });
+        if is_terminal(&job) || job.journal.get("receipt").is_some() {
+            return terminal_outcome(&job, fee, true);
         }
 
-        // The signed bytes, from the journal when they exist and never
-        // re-derived: an unknown broadcast resumes the same transaction.
-        let signed = match job.signed() {
+        let prior = job.signed();
+        let observed = prior
+            .as_ref()
+            .and_then(|signed| self.submit.observe_signed(signed));
+        let resumed = prior.is_some();
+        let signed = match prior {
             Some(signed) => signed,
-            None => match self.prepare_and_sign(job, envelope, fee, decision) {
-                Ok(signed) => signed,
+            None => match self.prepare_and_sign(&job, envelope, fee, decision) {
+                Ok((updated, signed)) => {
+                    job = updated;
+                    signed
+                }
                 Err(refusal) => return SponsorResult::Refused(refusal),
             },
         };
-        // `signed` is what goes on the wire; the receipt is checked against it
-        // below, so a completion can only ever describe this transaction.
+        let outcome = observed
+            .map(SubmitOutcome::Confirmed)
+            .unwrap_or_else(|| self.submit.broadcast_and_confirm(&signed));
 
-        match self.submit.broadcast_and_confirm(&signed) {
+        let mut rejection = None;
+        let (op, data) = match outcome {
             SubmitOutcome::Confirmed(receipt) => {
                 if receipt.tx_hash != signed.tx_hash {
-                    // A receipt for a transaction the sponsor did not sign is
-                    // an integrity failure, never a completion.
                     return SponsorResult::Refused(SponsorRefusal {
                         code: SponsorCode::ReceiptMismatch,
-                        detail: format!(
-                            "the send reported {} for the signed transaction {}",
-                            receipt.tx_hash, signed.tx_hash
-                        ),
+                        detail: "the receipt does not match the signed transaction".into(),
                         intent_code: None,
                     });
                 }
-                if !is_halt(&receipt.vm_state) && !is_fault(&receipt.vm_state) {
-                    return self.unknown_outcome(
-                        job,
-                        fee,
-                        "an undecided execution state was observed",
-                    );
-                }
-                let op = if is_halt(&receipt.vm_state) {
-                    "completed"
+                if is_halt(&receipt.vm_state) && receipt.exception.is_none() {
+                    ("completed", receipt_json(&receipt))
+                } else if is_fault(&receipt.vm_state) {
+                    ("faulted", receipt_json(&receipt))
                 } else {
-                    "faulted"
-                };
-                match self.journal.stage(job, op, receipt_json(&receipt)) {
-                    Ok(_) => SponsorResult::Accepted(SponsorAccepted {
-                        code: if is_halt(&receipt.vm_state) {
-                            SponsorCode::Confirmed
-                        } else {
-                            SponsorCode::Faulted
-                        },
-                        journal_id,
-                        tx_hash: receipt.tx_hash.clone(),
-                        vm_state: Some(receipt.vm_state.clone()),
-                        fee: fee.clone(),
-                        replayed: false,
-                    }),
-                    Err(error) => SponsorResult::Refused(journal_refused(format!(
-                        "the {op} stage could not be recorded: {error}"
-                    ))),
+                    (
+                        "retry",
+                        json!({"error": "an undecided execution state was observed"}),
+                    )
                 }
             }
+            SubmitOutcome::Rejected(_) if resumed => (
+                "retry",
+                json!({"error":"a refused resend cannot exclude a prior submission"}),
+            ),
             SubmitOutcome::Rejected(reason) => {
-                // The network refused the signed bytes and nothing is in
-                // flight. The signature stays journalled; a retry resends it.
-                match self.journal.stage(
-                    job,
-                    "retry",
-                    json!({"error": format!("the send was refused: {reason}")}),
-                ) {
-                    Ok(_) => SponsorResult::Refused(SponsorRefusal {
+                let data = json!({"error": format!("the send was refused: {reason}")});
+                rejection = Some(reason);
+                ("retry", data)
+            }
+            SubmitOutcome::Unknown => (
+                "retry",
+                json!({"error":"the outcome of the send could not be established"}),
+            ),
+        };
+
+        // A lease can expire while waiting on the chain. Only the journal
+        // can establish completion, including a different worker's result.
+        match self.journal.stage(&job, op, data) {
+            Ok(updated)
+                if updated.job_key != job.job_key || updated.signed().as_ref() != Some(&signed) =>
+            {
+                return SponsorResult::Refused(journal_refused(
+                    "sponsor transaction changed during settlement",
+                ))
+            }
+            Ok(updated) if is_terminal(&updated) => {
+                if (op == "completed" && updated.status != "completed")
+                    || (op == "faulted" && updated.status != "dead_letter")
+                {
+                    return SponsorResult::Refused(journal_refused(
+                        "conflicting sponsor receipt state",
+                    ));
+                }
+                return terminal_outcome(&updated, fee, false);
+            }
+            Ok(updated) if op == "retry" && updated.status == "broadcast_unknown" => {
+                // A single extra generation is our own recovery lease.
+                // Any intervening owner could have sent these same bytes.
+                if let Some(reason) =
+                    rejection.filter(|_| updated.generation <= job.generation.saturating_add(1))
+                {
+                    return SponsorResult::Refused(SponsorRefusal {
                         code: SponsorCode::SendRefused,
                         detail: format!("the network refused the signed transaction: {reason}"),
                         intent_code: None,
-                    }),
-                    Err(error) => SponsorResult::Refused(journal_refused(format!(
-                        "the send was refused and the outcome could not be recorded: {error}"
-                    ))),
+                    });
                 }
             }
-            SubmitOutcome::Unknown => {
-                self.unknown_outcome(job, fee, "the outcome of the send could not be established")
+            Ok(_) => {
+                return SponsorResult::Refused(journal_refused("unexpected sponsor settlement"))
+            }
+            Err(JournalError::Pending {
+                journal_id,
+                tx_hash,
+            }) if journal_id == job.job_key && tx_hash == signed.tx_hash => {}
+            Err(error) => {
+                return SponsorResult::Refused(journal_refused(format!(
+                    "the {op} stage could not be recorded: {error}"
+                )))
             }
         }
+        SponsorResult::Accepted(SponsorAccepted {
+            code: SponsorCode::SubmissionUnknown,
+            journal_id: job.job_key,
+            tx_hash: signed.tx_hash,
+            vm_state: None,
+            fee: fee.clone(),
+            replayed: false,
+        })
     }
 
     /// Journal `prepared`, take the signature, journal `signed`. The signature
@@ -622,7 +669,7 @@ impl<J: SponsorJournal, S: SponsorSubmit> SponsorApi<J, S> {
         envelope: &UnsignedTx,
         fee: &SponsorFee,
         decision: &SponsorableIntent,
-    ) -> Result<SignedTx, SponsorRefusal> {
+    ) -> Result<(SponsorJob, SignedTx), SponsorRefusal> {
         let prepared = prepared_stage(envelope, fee, decision, self.settings.fee_ceiling_units);
         self.journal
             .stage(job, "prepared", prepared)
@@ -646,7 +693,8 @@ impl<J: SponsorJournal, S: SponsorSubmit> SponsorApi<J, S> {
             });
         }
 
-        self.journal
+        let updated = self
+            .journal
             .stage(
                 job,
                 "signed",
@@ -660,32 +708,50 @@ impl<J: SponsorJournal, S: SponsorSubmit> SponsorApi<J, S> {
             .map_err(|error| {
                 journal_refused(format!("the signed stage could not be recorded: {error}"))
             })?;
-        Ok(signed)
-    }
-
-    /// The one answer a caller must not convert into a fresh submission.
-    ///
-    /// The job is parked where the same transaction can resume, and the caller
-    /// is given the journal id rather than an invitation to try again with a
-    /// fresh signature.
-    fn unknown_outcome(&self, job: &SponsorJob, fee: &SponsorFee, reason: &str) -> SponsorResult {
-        match self.journal.stage(job, "retry", json!({"error": reason})) {
-            Ok(_) => SponsorResult::Accepted(SponsorAccepted {
-                code: SponsorCode::SubmissionUnknown,
-                journal_id: job.job_key.clone(),
-                tx_hash: job
-                    .signed()
-                    .map(|signed| signed.tx_hash)
-                    .unwrap_or_default(),
-                vm_state: None,
-                fee: fee.clone(),
-                replayed: false,
-            }),
-            Err(error) => SponsorResult::Refused(journal_refused(format!(
-                "{reason}, and the uncertainty could not be recorded: {error}"
-            ))),
+        if updated.job_key != job.job_key
+            || updated.status != "signed"
+            || updated.signed().as_ref() != Some(&signed)
+        {
+            return Err(journal_refused(
+                "the signed stage did not persist this transaction",
+            ));
         }
+        Ok((updated, signed))
     }
+}
+
+fn is_terminal(job: &SponsorJob) -> bool {
+    matches!(job.status.as_str(), "completed" | "dead_letter")
+}
+
+fn terminal_outcome(job: &SponsorJob, fee: &SponsorFee, replayed: bool) -> SponsorResult {
+    let (Some(receipt), Some(signed)) = (job.receipt(), job.signed()) else {
+        return SponsorResult::Refused(journal_refused(
+            "missing sponsor receipt or signed transaction",
+        ));
+    };
+    let code = match job.status.as_str() {
+        "completed" if is_halt(&receipt.vm_state) && receipt.exception.is_none() => {
+            SponsorCode::Confirmed
+        }
+        "dead_letter" if is_fault(&receipt.vm_state) => SponsorCode::Faulted,
+        _ => return SponsorResult::Refused(journal_refused("inconsistent sponsor receipt state")),
+    };
+    if receipt.tx_hash.is_empty() || receipt.tx_hash != signed.tx_hash {
+        return SponsorResult::Refused(SponsorRefusal {
+            code: SponsorCode::ReceiptMismatch,
+            detail: "the stored receipt does not match the signed transaction".into(),
+            intent_code: None,
+        });
+    }
+    SponsorResult::Accepted(SponsorAccepted {
+        code,
+        journal_id: job.job_key.clone(),
+        tx_hash: receipt.tx_hash,
+        vm_state: Some(receipt.vm_state),
+        fee: fee.clone(),
+        replayed,
+    })
 }
 
 fn is_halt(vm_state: &str) -> bool {
@@ -694,14 +760,6 @@ fn is_halt(vm_state: &str) -> bool {
 
 fn is_fault(vm_state: &str) -> bool {
     vm_state.eq_ignore_ascii_case("FAULT")
-}
-
-fn receipt_code(vm_state: &str) -> SponsorCode {
-    if is_halt(vm_state) {
-        SponsorCode::Confirmed
-    } else {
-        SponsorCode::Faulted
-    }
 }
 
 fn receipt_json(receipt: &VmReceipt) -> Value {

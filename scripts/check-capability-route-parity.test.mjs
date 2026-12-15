@@ -32,6 +32,7 @@ import {
   parseProxyCalls,
   partition,
   readDeclaredCapabilities,
+  readLegacyTransactions,
   readEdgePassthrough,
   readHostRoutes,
   readWebProxyTargets,
@@ -167,6 +168,7 @@ function auditTree(root, today = PINNED_TODAY) {
   return auditRouteParity(
     {
       declared: readDeclaredCapabilities(root),
+      legacy: readLegacyTransactions(root),
       host: readHostRoutes(root),
       proxies: readWebProxyTargets(root),
       edge: { passthrough: readEdgePassthrough(root) },
@@ -337,7 +339,11 @@ test('maskRust blanks comments (nested ones too), keeps strings readable, and ma
 
 test('the registry reader agrees with the runtime registry module, id by id and route by route', async () => {
   const runtime = await import(pathToFileURL(join(repoRoot, REGISTRY)).href);
-  const declared = readDeclaredCapabilities(repoRoot);
+  const shared = readDeclaredCapabilities(repoRoot);
+  assert.equal(shared.length, runtime.listRuntimeCapabilityFeatures().length);
+  const legacy = readLegacyTransactions(repoRoot);
+  assert.deepEqual(legacy.map(({ id }) => id).sort(), ['relay_transaction', 'txproxy_invoke']);
+  const declared = [...shared, ...legacy];
   assert.equal(
     declared.length,
     runtime.listCapabilityFeatures().length,
@@ -356,7 +362,12 @@ test('the registry reader agrees with the runtime registry module, id by id and 
     for (const literal of capability.patterns) {
       const body = literal.slice(1, literal.lastIndexOf('/'));
       const flags = literal.slice(literal.lastIndexOf('/') + 1);
-      const sample = body.replace(/\\\//g, '/').replace(/\.\+/g, 'x');
+      const sample =
+        capability.id === 'feeds_price_symbol'
+          ? '/testnet/feeds/price/TWELVEDATA:NEO-USD'
+          : capability.id === 'compute_jobs_id'
+            ? '/testnet/compute/jobs/task_1.2:3-x'
+            : body.replace(/\\\//g, '/').replace(/\.\+/g, 'x');
       assert.ok(new RegExp(body, flags).test(sample), `${literal} accepts ${sample}`);
       assert.equal(
         runtime.resolveCapability(sample).capability.id,
@@ -916,6 +927,30 @@ test('an edge passthrough the host does not serve, or has retired, turns the gat
 // The comparison
 // ---------------------------------------------------------------------------
 
+test('the gate rejects ownership drift in either direction for legacy transactions', (t) => {
+  for (const [before, after] of [
+    ["id: 'txproxy_invoke'", "id: 'renamed'"],
+    ["match: '/relay/transaction'", "match: '/other'"],
+    ["actions: ['relay_transaction']", "actions: ['relay_transaction', 'other']"],
+    ["id: 'txproxy_invoke'", "id: 'txproxy_invoke', actions: ['txproxy_invoke']"],
+    ['const LEGACY_TRANSACTIONS = [', `const LEGACY_TRANSACTIONS = [${entry('third')},`],
+    ['const LEGACY_TRANSACTIONS = [', 'const OTHER_TRANSACTIONS = ['],
+  ]) {
+    const root = fixtureTree(t);
+    editFile(root, REGISTRY, (source) => source.replace(before, after));
+    const result = runGate(root);
+    assert.equal(result.status, 1, after);
+    assert.match(result.out, /legacy|LEGACY_TRANSACTIONS/);
+  }
+  for (const path of ['/txproxy/invoke', '/relay/transaction']) {
+    const root = fixtureTree(t);
+    giveHostAProbeRoute(root, path);
+    const result = runGate(root);
+    assert.equal(result.status, 1);
+    assert.match(result.out, /legacy Node transaction .* overlaps the production/);
+  }
+});
+
 test('RUN 1: without the baseline the gate is red, and the report counts what the tree has', (t) => {
   const root = fixtureTree(t);
   const { parts } = realTree();
@@ -923,11 +958,8 @@ test('RUN 1: without the baseline the gate is red, and the report counts what th
   const result = runGate(root);
   assert.equal(result.status, 1, 'the gate exits 1 with no baseline');
   assert.match(result.out, /no baseline at baselines\/capability-route-parity\.json/);
-  // The real tree's remaining debt is whatever it is: the counts below are
-  // asserted against it, not against a fixed number, so a change that repairs
-  // a lane (CU-149 did) does not turn this red. Dead ids are still expected —
-  // the gate's reason to exist is that they are invisible without it.
-  assert.ok(parts.deadIds.length > 0, 'the tree has dead ids today');
+  assert.deepEqual(parts.deadIds, [], 'no runtime capability debt may return');
+  assert.deepEqual(parts.deadProxies, [], 'no web proxy debt may return');
   assert.ok(
     result.out.includes(`${parts.deadIds.length} declared capability ids without a host route`),
     `the id count (${parts.deadIds.length}) is reported`
@@ -977,6 +1009,7 @@ test('RUN 2: with the shipped baseline the gate is green on the same sources, an
     result.out,
     /Edge gateway: \d+ host-bound passthrough routes, all live on the host \(/
   );
+  assert.match(result.out, /Legacy Node transactions.*txproxy_invoke, relay_transaction/);
   assert.match(result.out, /Capability route-parity gate passed\./);
 });
 
@@ -1348,6 +1381,7 @@ test('loadBaseline names what each entry is missing', () => {
   ];
   for (const [name, change, expected] of cases) {
     const baseline = shippedBaseline();
+    baseline.dead_capability_ids.push(probeEntry());
     change(baseline);
     assert.throws(() => loadBaseline(baseline), expected, name);
   }
@@ -1446,7 +1480,10 @@ test('--base: a dead proxy added together with its own baseline entry fails', (t
 });
 
 test('--base: pushing an expiry out fails, pulling one in does not', (t) => {
-  const root = fixtureTree(t, { git: true });
+  const root = fixtureTree(t);
+  addProbeLane(root);
+  editBaseline(root, (baseline) => baseline.dead_capability_ids.push(probeEntry()));
+  commitAll(root);
   const original = readBaseline(root);
   const entries = (baseline) => [...baseline.dead_capability_ids, ...baseline.dead_web_proxies];
   const latest = entries(original)
@@ -1633,6 +1670,8 @@ test('there is no flag that moves the clock, and an argument nobody defined is a
 
 test('the gate takes its day from the clock, in UTC: green through the window, red from the first expiry', (t) => {
   const root = fixtureTree(t);
+  addProbeLane(root);
+  editBaseline(root, (baseline) => baseline.dead_capability_ids.push(probeEntry()));
   const baseline = readBaseline(root);
   const expiries = [...baseline.dead_capability_ids, ...baseline.dead_web_proxies]
     .map((entry) => entry.expires)
@@ -1641,7 +1680,7 @@ test('the gate takes its day from the clock, in UTC: green through the window, r
   const latest = expiries.at(-1);
   const firstDay = addDays(latest, -MAX_EXPIRY_HORIZON_DAYS);
   const lastDay = addDays(earliest, -1);
-  assert.ok(firstDay <= lastDay, 'the shipped dates leave a window in which the gate can be green');
+  assert.ok(firstDay <= lastDay, 'the fixture dates leave a window in which the gate can be green');
 
   for (const day of [firstDay, PINNED_TODAY, lastDay]) {
     assert.equal(
@@ -1660,6 +1699,8 @@ test('the gate takes its day from the clock, in UTC: green through the window, r
 
 test('the gate reads the UTC day whatever the local zone says', (t) => {
   const root = fixtureTree(t);
+  addProbeLane(root);
+  editBaseline(root, (baseline) => baseline.dead_capability_ids.push(probeEntry()));
   const earliest = [
     ...readBaseline(root).dead_capability_ids,
     ...readBaseline(root).dead_web_proxies,
@@ -1787,4 +1828,70 @@ test('every shipped entry fits the horizon from the day the baseline was recorde
       `${entry.id || entry.route} expires within ${MAX_EXPIRY_HORIZON_DAYS} days of recording`
     );
   }
+});
+
+test('job details require the typed dynamic matcher and the exact reviewed registry pattern', () => {
+  const declared = readDeclaredCapabilities(repoRoot).filter(
+    (feature) => feature.id === 'compute_jobs_id'
+  );
+  assert.equal(declared.length, 1);
+  const routes = readFileSync(join(repoRoot, HOST_ROUTES), 'utf8');
+  const check = (source, registry = declared) =>
+    partition({
+      declared: registry,
+      host: parseHostRoutes({ routes: source, dispatch: '', sign: '' }),
+      proxies: [],
+    });
+  assert.equal(check(routes).liveIds.length, 1);
+  assert.equal(
+    check(routes.replace('if matches_job_route(', 'if matches_route(')).deadIds.length,
+    1
+  );
+  assert.equal(
+    check(routes, [{ ...declared[0], routes: [/\/compute\/jobs\/.+/.toString()] }]).deadIds.length,
+    1
+  );
+  assert.throws(
+    () =>
+      check(routes.replace('if matches_job_route(', 'if method == "POST" && matches_job_route(')),
+    /job detail must support GET and POST/
+  );
+  assert.throws(
+    () =>
+      check(
+        routes.replace(
+          'matches_job_route(path, "/compute/jobs/:id")',
+          'matches_job_route(path, "/compute/users/:id")'
+        )
+      ),
+    /unknown dynamic job route/
+  );
+});
+
+test('price regex requires the dedicated matcher, both methods and exact symbol grammar', () => {
+  const declared = readDeclaredCapabilities(repoRoot).filter((f) => f.id === 'feeds_price_symbol');
+  assert.equal(declared.length, 1);
+  const routes = readFileSync(join(repoRoot, HOST_ROUTES), 'utf8');
+  const check = (source, registry = declared) =>
+    partition({
+      declared: registry,
+      host: parseHostRoutes({ routes: source, dispatch: '', sign: '' }),
+      proxies: [],
+    });
+  assert.equal(check(routes).liveIds.length, 1);
+  assert.equal(
+    check(routes.replace('if matches_price_route(', 'if matches_route(')).deadIds.length,
+    1
+  );
+  assert.equal(
+    check(routes, [{ ...declared[0], routes: [/\/feeds\/price\/.+/.toString()] }]).deadIds.length,
+    1
+  );
+  assert.throws(
+    () =>
+      check(
+        routes.replace('if matches_price_route(', 'if method == "POST" && matches_price_route(')
+      ),
+    /price detail must support GET and POST/
+  );
 });

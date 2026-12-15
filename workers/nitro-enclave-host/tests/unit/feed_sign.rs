@@ -282,6 +282,204 @@ fn testnet_per_pair_write_mode_returns_the_singular_update_feed_operation() {
     assert_ne!(per_pair_unsigned, batch_unsigned);
 }
 
+fn single_write_harness() -> TestState {
+    let harness = test_state(
+        &[
+            ("MORPHEUS_NETWORK", "testnet"),
+            ("NITRO_API_TOKEN", "s3cret"),
+        ],
+        FakeAttest::with_document(b"doc"),
+        FakeSigner::healthy(),
+        FakeBridge::new(),
+        FakeKms::default(),
+    );
+    harness.price.set_price("NEO-USD", 2.0);
+    harness.price.set_price("GAS-USD", 3.0);
+    harness
+}
+
+fn oldest_due_request() -> serde_json::Value {
+    json!({
+        "chain":"neo_n3", "operation":"updateFeed", "write_mode":"updateFeed",
+        "pair_selection":"oldest_due", "symbols":["NEO-USD", "GAS-USD"],
+        "onchain_state":{
+            "NEO-USD":{"price":2,"round":42,"timestamp":1500},
+            "GAS-USD":{"price":3,"round":9000,"timestamp":1000}
+        },
+        "now":4000,
+        "tx_params":{"nonce":4,"blockCount":1000,"systemFee":0,"networkFee":0}
+    })
+}
+
+#[test]
+fn singular_oldest_due_defers_only_eligible_pairs_until_their_turn() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    let first = post_feed(&harness, &request);
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(first.body["pairs"], json!(["TWELVEDATA:GAS-USD"]));
+    assert_eq!(first.body["rounds"], json!([9001]));
+    assert_eq!(first.body["prices_scaled"], json!([3000000]));
+    assert_eq!(first.body["timestamps"], json!([4000]));
+    assert_eq!(
+        first.body["skipped"],
+        json!([{"symbol":"NEO-USD","reason":"deferred_single_write"}])
+    );
+    // A failed or pending transaction has no confirmed baseline patch. A
+    // repeated fee pass chooses the same pair when the inputs are unchanged.
+    let retry = post_feed(&harness, &request);
+    assert_eq!(retry.body["tx_message_hex"], first.body["tx_message_hex"]);
+    request["onchain_state"]["GAS-USD"] = json!({"price":3,"timestamp":4000,"round":9001});
+    request["now"] = json!(4030);
+    let next = post_feed(&harness, &request);
+    assert_eq!(next.body["pairs"], json!(["TWELVEDATA:NEO-USD"]));
+    assert_eq!(
+        next.body["skipped"],
+        json!([{"symbol":"GAS-USD","reason":"unchanged_recent"}])
+    );
+    request["onchain_state"]["NEO-USD"] = json!({"price":2,"timestamp":4030,"round":4030});
+    let current = post_feed(&harness, &request);
+    assert_eq!(current.body["status"], "no-update");
+    assert_eq!(harness.signer.n3_transaction_calls().len(), 3);
+}
+
+#[test]
+fn singular_oldest_due_ignores_missing_duplicate_and_rejected_candidates() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    request["symbols"] = json!(["GAS-USD", "NEO-USD", "MISSING", "GAS-USD"]);
+    request["onchain_state"]["GAS-USD"]["price"] = json!(1);
+    let outcome = post_feed(&harness, &request);
+    assert_eq!(outcome.status, 200, "{}", outcome.body);
+    assert_eq!(outcome.body["pairs"], json!(["TWELVEDATA:NEO-USD"]));
+    assert_eq!(outcome.body["missing"], json!(["MISSING"]));
+    assert_eq!(
+        outcome.body["skipped"],
+        json!([{"symbol":"GAS-USD","reason":"deviation_spike"}])
+    );
+}
+
+#[test]
+fn singular_oldest_due_fairly_rotates_even_when_every_price_changes() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    request["onchain_state"] = json!({});
+    // Preserve the configured order for cold starts. After each success the
+    // other symbol has the oldest confirmed timestamp, even if both changed.
+    for step in 0..8 {
+        request["now"] = json!(4000 + step * 30);
+        let expected = if step % 2 == 0 { "NEO-USD" } else { "GAS-USD" };
+        let result = post_feed(&harness, &request);
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(
+            result.body["pairs"],
+            json!([format!("TWELVEDATA:{expected}")])
+        );
+        request["onchain_state"][expected] = json!({
+            "price": if step % 2 == 0 {2.1} else {3.1},
+            "timestamp":result.body["timestamps"][0],
+            "round":result.body["rounds"][0]
+        });
+    }
+}
+
+#[test]
+fn singular_retry_turn_rotates_even_if_no_pair_ever_advances() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    request["symbols"] = json!(["NEO-USD", "NEO-USD", "GAS-USD"]);
+    // GAS remains oldest forever (simulated rejection or final FAULT).
+    for turn in 1..=8 {
+        request["pair_retry_turn"] = json!(turn);
+        let response = post_feed(&harness, &request);
+        assert_eq!(response.status, 200, "{}", response.body);
+        let expected = if turn % 2 == 1 { "NEO-USD" } else { "GAS-USD" };
+        assert_eq!(
+            response.body["pairs"],
+            json!([format!("TWELVEDATA:{expected}")])
+        );
+    }
+    assert_eq!(harness.signer.n3_transaction_calls().len(), 8);
+}
+
+#[test]
+fn singular_retry_turn_never_overrides_eligibility_or_changes_the_baseline() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    request["pair_retry_turn"] = json!(1);
+    for state in [
+        json!({"price":2,"round":42,"timestamp":3999}),
+        json!({"price":1,"round":42,"timestamp":1500}),
+    ] {
+        request["onchain_state"]["NEO-USD"] = state;
+        let result = post_feed(&harness, &request);
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(result.body["pairs"], json!(["TWELVEDATA:GAS-USD"]));
+        assert_eq!(result.body["rounds"], json!([9001]));
+    }
+    request["symbols"] = json!(["MISSING", "NEO-USD", "GAS-USD"]);
+    let missing = post_feed(&harness, &request);
+    assert_eq!(missing.body["pairs"], json!(["TWELVEDATA:GAS-USD"]));
+    request["onchain_state"]["GAS-USD"]["timestamp"] = json!(3999);
+    assert_eq!(post_feed(&harness, &request).body["status"], "no-update");
+    assert_eq!(harness.signer.n3_transaction_calls().len(), 3);
+}
+
+#[test]
+fn singular_retry_turn_requires_a_positive_integer_and_singular_selection() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    for invalid in [
+        json!(0),
+        json!(-1),
+        json!(true),
+        json!(1.5),
+        json!("1"),
+        json!(null),
+    ] {
+        request["pair_retry_turn"] = invalid;
+        assert_eq!(post_feed(&harness, &request).status, 400);
+    }
+    request["pair_retry_turn"] = json!(1);
+    request["symbols"] = json!(["NEO-USD"]);
+    request.as_object_mut().unwrap().remove("pair_selection");
+    assert_eq!(post_feed(&harness, &request).status, 400);
+    assert!(harness.signer.n3_transaction_calls().is_empty());
+    request["operation"] = json!("updateFeeds");
+    request["write_mode"] = json!("updateFeeds");
+    let main = mainnet_harness();
+    assert_eq!(post_feed(&main, &request).status, 400);
+    assert!(main.signer.n3_transaction_calls().is_empty());
+}
+
+#[test]
+fn singular_oldest_due_requires_explicit_compatible_selection() {
+    let harness = single_write_harness();
+    let mut request = oldest_due_request();
+    request.as_object_mut().unwrap().remove("pair_selection");
+    assert_eq!(post_feed(&harness, &request).status, 400);
+    request["symbols"] = json!(["NEO-USD"]);
+    request["pair_selection"] = json!("unknown");
+    assert_eq!(post_feed(&harness, &request).status, 400);
+    assert!(harness.signer.n3_transaction_calls().is_empty());
+
+    let mainnet = mainnet_harness();
+    mainnet.price.set_price("NEO-USD", 2.0);
+    mainnet.price.set_price("GAS-USD", 3.0);
+    request = oldest_due_request();
+    request["operation"] = json!("updateFeeds");
+    request["write_mode"] = json!("updateFeeds");
+    assert_eq!(post_feed(&mainnet, &request).status, 400);
+    assert!(mainnet.signer.n3_transaction_calls().is_empty());
+    request.as_object_mut().unwrap().remove("pair_selection");
+    let batch = post_feed(&mainnet, &request);
+    assert_eq!(batch.status, 200, "{}", batch.body);
+    assert_eq!(
+        batch.body["pairs"],
+        json!(["TWELVEDATA:NEO-USD", "TWELVEDATA:GAS-USD"])
+    );
+}
+
 #[test]
 fn mainnet_rejects_a_per_pair_write_mode_downgrade() {
     let harness = mainnet_harness();
@@ -908,7 +1106,7 @@ fn plan_decision_vectors_match_feed_pusher() {
             rejected: Some("invalid_price"),
         },
         PlanCase {
-            label: "stale_round_push",
+            label: "stale_timestamp_push",
             current: record(1756711600.0, 1.5, 1756711600.0),
             new_price: 1.5,
             push: true,
@@ -959,6 +1157,68 @@ fn plan_decision_vectors_match_feed_pusher() {
         assert_eq!(plan.round, case.round, "{} round", case.label);
         assert_eq!(plan.ts, case.ts, "{} ts", case.label);
         assert_eq!(plan.rejected, case.rejected, "{} rejected", case.label);
+    }
+}
+
+#[test]
+fn plan_heartbeat_uses_quote_seconds_independent_of_round() {
+    let thresholds = FeedThresholds {
+        threshold_bps: 10.0,
+        max_stale_sec: 1800.0,
+        max_deviation_bps: 5000.0,
+    };
+    // A TestNet NEO record has distinct round and Unix time fields.
+    let ts = 1_787_436_007.0;
+    for round in [0.0, 1.0, 1_773_072_653.0, ts + 1800.0, ts + 100_000.0] {
+        let current = OnchainRecord {
+            round,
+            price: 2.088,
+            ts,
+        };
+        for age in [0.0, 60.0, 1799.0, 1800.0, 1801.0] {
+            let now = ts + age;
+            let plan = plan_feed_update(&current, current.price, now, &thresholds);
+            assert_eq!(plan.push, age >= 1800.0, "round={round} age={age}");
+            assert_eq!(plan.rejected, None);
+            if plan.push {
+                assert_eq!(plan.ts, now);
+                assert_eq!(plan.round, (round + 1.0).max(now));
+            } else {
+                assert_eq!(plan.ts, ts);
+                assert_eq!(plan.round, round);
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_heartbeat_missing_or_future_quote_seconds() {
+    let thresholds = FeedThresholds {
+        threshold_bps: 10.0,
+        max_stale_sec: 1800.0,
+        max_deviation_bps: 5000.0,
+    };
+    let now = 1_787_436_007.0;
+    let current = OnchainRecord {
+        round: now,
+        price: 1.0,
+        ts: 0.0,
+    };
+    let refresh = plan_feed_update(&current, current.price, now, &thresholds);
+    assert!(refresh.push);
+    assert_eq!(refresh.round, now + 1.0);
+    assert_eq!(refresh.ts, now);
+    for ts in [now + 1.0, now * 1000.0] {
+        let future = OnchainRecord {
+            round: 42.0,
+            ts,
+            ..current
+        };
+        let plan = plan_feed_update(&future, future.price, now, &thresholds);
+        assert!(!plan.push);
+        assert_eq!(plan.rejected, Some("future_timestamp"));
+        assert_eq!(plan.round, future.round);
+        assert_eq!(plan.ts, ts);
     }
 }
 

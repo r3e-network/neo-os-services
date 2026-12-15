@@ -1,0 +1,54 @@
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  margin-top: 12px;
+}
+.actions a,
+.actions button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 8px 10px;
+  color: #4935a8;
+  font-size: 0.82rem;
+  line-height: 1.25;
+  font-weight: 650;
+  border-radius: 11px;
+  border: 1px solid var(--border-dim);
+  background: white;
+  cursor: pointer;
+  text-decoration: none;
+}
+.actions a[data-primary] {
+  color: white;
+  background: #6047db;
+  border-color: #6047db;
+}
+.actions a[data-primary]:hover {
+  color: white;
+  background: #4935a8;
+}
+.actions a:hover,
+.actions button:hover {
+  border-color: #6047db;
+}
+.actions span {
+  flex-basis: 100%;
+}
+.actions code {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 460px) {
+  .actions a,
+  .actions button {
+    flex: 1 1 auto;
+  }
+  .actions a[data-primary] {
+    flex-basis: 100%;
+  }
+}

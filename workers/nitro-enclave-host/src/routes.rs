@@ -25,6 +25,50 @@ pub fn matches_route(path: &str, route: &str) -> bool {
     is_single_segment(&path[..idx])
 }
 
+pub(crate) fn valid_job_id(id: &str) -> bool {
+    id.len() <= 96
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+fn matches_job_route(path: &str, route: &str) -> bool {
+    let path = path
+        .strip_prefix("/mainnet")
+        .or_else(|| path.strip_prefix("/testnet"))
+        .unwrap_or(path);
+    route
+        .strip_suffix(":id")
+        .and_then(|base| path.strip_prefix(base))
+        .is_some_and(valid_job_id)
+}
+
+pub(crate) fn valid_price_symbol(symbol: &str) -> bool {
+    let mut parts = symbol.split(':');
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.as_bytes()[0].is_ascii_alphanumeric()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    valid(parts.next().unwrap_or_default())
+        && parts.next().is_none_or(valid)
+        && parts.next().is_none()
+}
+
+fn matches_price_route(path: &str, route: &str) -> bool {
+    let path = path
+        .strip_prefix("/mainnet")
+        .or_else(|| path.strip_prefix("/testnet"))
+        .unwrap_or(path);
+    route
+        .strip_suffix(":symbol")
+        .and_then(|base| path.strip_prefix(base))
+        .is_some_and(valid_price_symbol)
+}
+
 fn is_single_segment(prefix: &str) -> bool {
     let bytes = prefix.as_bytes();
     bytes.len() >= 2
@@ -50,6 +94,8 @@ pub enum Target {
     SignPayload,
     KeysDerived,
     ComputeExecute,
+    ComputeJobs,
+    ComputeJob,
     NeoDidBind,
     NeoDidActionTicket,
     NeoDidRecoveryTicket,
@@ -59,6 +105,7 @@ pub enum Target {
     OracleDecrypt,
     OracleMessageReveal,
     OraclePublicKey,
+    OracleHeartbeat,
     VrfRandom,
     PaymasterAuthorize,
     SessionStart,
@@ -68,6 +115,8 @@ pub enum Target {
     AutomationExecute,
     OracleFeed,
     FeedsCatalog,
+    FeedsPrice,
+    FeedsPriceSymbol,
     Providers,
     NeoDidProviders,
     NeoDidRuntime,
@@ -82,6 +131,20 @@ pub fn classify(method: &str, path: &str) -> Target {
     }
     if (method == "GET" || method == "POST") && matches_route(path, "/attestation") {
         return Target::Attestation;
+    }
+    if method == "GET" || method == "POST" {
+        if matches_price_route(path, "/feeds/price/:symbol") {
+            return Target::FeedsPriceSymbol;
+        }
+        if matches_route(path, "/feeds/price") {
+            return Target::FeedsPrice;
+        }
+        if matches_job_route(path, "/compute/jobs/:id") {
+            return Target::ComputeJob;
+        }
+        if matches_route(path, "/compute/jobs") {
+            return Target::ComputeJobs;
+        }
     }
     if method == "POST" {
         if matches_route(path, "/provision/relayer-auth") {
@@ -162,6 +225,9 @@ pub fn classify(method: &str, path: &str) -> Target {
     if (method == "GET" || method == "POST") && matches_route(path, "/oracle/public-key") {
         return Target::OraclePublicKey;
     }
+    if (method == "GET" || method == "POST") && matches_route(path, "/oracle/heartbeat") {
+        return Target::OracleHeartbeat;
+    }
     // The read-only catalog plane (CU-149): the listings and descriptors the
     // capability registry has always declared and `docs/USER_GUIDE.md` already
     // documents as direct runtime calls. GET only — a write method on one of
@@ -208,6 +274,8 @@ impl Target {
             Target::SignPayload => "/sign/payload",
             Target::KeysDerived => "/keys/derived",
             Target::ComputeExecute => "/compute/execute",
+            Target::ComputeJobs => "/compute/jobs",
+            Target::ComputeJob => "/compute/jobs/:id",
             Target::NeoDidBind => "/neodid/bind",
             Target::NeoDidActionTicket => "/neodid/action-ticket",
             Target::NeoDidRecoveryTicket => "/neodid/recovery-ticket",
@@ -217,6 +285,7 @@ impl Target {
             Target::OracleDecrypt => "/oracle/decrypt",
             Target::OracleMessageReveal => "/oracle/message-reveal",
             Target::OraclePublicKey => "/oracle/public-key",
+            Target::OracleHeartbeat => "/oracle/heartbeat",
             Target::VrfRandom => "/vrf/random",
             Target::PaymasterAuthorize => "/paymaster/authorize",
             Target::SessionStart => "/session/start",
@@ -226,6 +295,8 @@ impl Target {
             Target::AutomationExecute => "/automation/execute",
             Target::OracleFeed => "/oracle/feed",
             Target::FeedsCatalog => "/feeds/catalog",
+            Target::FeedsPrice => "/feeds/price",
+            Target::FeedsPriceSymbol => "/feeds/price/:symbol",
             Target::Providers => "/providers",
             Target::NeoDidProviders => "/neodid/providers",
             Target::NeoDidRuntime => "/neodid/runtime",

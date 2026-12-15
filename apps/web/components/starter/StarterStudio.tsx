@@ -1,30 +1,30 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Boxes, ArrowRight, Copy } from 'lucide-react';
-import type { OracleKeyMeta, OracleState } from '@/lib/dashboard-types';
-import { parseOracleKeyMeta } from '@/lib/dashboard-types';
-import { CodeBlock } from '@/components/ui/CodeBlock';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Boxes, ArrowRight, ArrowDown, ArrowUp } from 'lucide-react';
+import type { NetworkKey } from '@/lib/networks';
+import { NetworkView } from '@/components/ui/NetworkView';
+import {
+  useOracleReadiness,
+  type OracleWorkspace,
+} from '@/components/dashboard/useOracleReadiness';
+import { StudioOutput } from './StudioOutput';
+import {
+  defaultPatch,
+  finishSeal,
+  flows,
+  needsSeal,
+  presetSettings,
+  studioPayload,
+  type StudioFlow,
+  type Sealing,
+} from './studio';
+import styles from './studio.module.css';
 import { encryptJsonWithOraclePublicKey } from '@/lib/browser-encryption';
-import {
-  buildCallbackQueryTemplate,
-  buildNeoRequestContractCall,
-  buildNeoRequestInvoke,
-  copyText,
-  encodeUtf8Base64,
-} from '@/lib/neo-snippets';
 import { getDashboardNetworkConfig } from '@/components/dashboard/networkSelection';
-import {
-  ORACLE_KEY_LOADING_STATUS,
-  ORACLE_STATE_LOADING_STATUS,
-  buildNetworkQueryPart,
-  evaluateOracleKeyStatus,
-  evaluateOracleStateStatus,
-  getReadinessAccent,
-  readOracleStateFromBody,
-  type RuntimeStatus,
-} from '@/components/dashboard/oracleReadiness';
+import { getReadinessAccent } from '@/components/dashboard/oracleReadiness';
 import { PresetBar, type PresetId } from './PresetBar';
 import { RequestTypePanel } from './RequestTypePanel';
 import { SealedBlobPanel } from './SealedBlobPanel';
@@ -45,325 +45,128 @@ function isNeoMethodName(value: string) {
   return /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value.trim());
 }
 
-type StarterStudioProps = {
-  embedded?: boolean;
-};
+type StarterStudioProps = { workspace: OracleWorkspace; embedded?: boolean };
 
-function buildDefaultConfidentialPatch(flow: string, useScript: boolean, script: string) {
-  if (flow === 'oracle_provider') {
-    if (useScript && script.trim()) {
-      return JSON.stringify(
-        {
-          json_path: 'price',
-          script: script.trim(),
-          entry_point: 'process',
-        },
-        null,
-        2
-      );
-    }
-    return JSON.stringify({ json_path: 'price' }, null, 2);
-  }
-
-  if (flow === 'oracle_custom') {
-    const payload: Record<string, unknown> = {
-      headers: {},
-      json_path: '',
-    };
-    if (useScript && script.trim()) {
-      payload.script = script.trim();
-      payload.entry_point = 'process';
-    }
-    return JSON.stringify(payload, null, 2);
-  }
-
-  if (flow === 'compute_builtin') {
-    return JSON.stringify(
-      {
-        mode: 'builtin',
-        function: 'privacy.mask',
-        input: { value: '', unmasked_left: 0, unmasked_right: 0 },
-        target_chain: 'neo_n3',
-      },
-      null,
-      2
-    );
-  }
-
-  return JSON.stringify(
-    {
-      mode: 'builtin',
-      function: 'math.modexp',
-      input: { base: '', exponent: '', modulus: '' },
-      target_chain: 'neo_n3',
-    },
-    null,
-    2
-  );
+// The embedded form shares the dashboard's fee request across tab changes.
+// Standalone docs remount the form when the selected network changes.
+export function StarterStudio(props: Partial<StarterStudioProps>) {
+  if (props.workspace) return <StudioForm workspace={props.workspace} embedded={props.embedded} />;
+  return <NetworkView view={StandaloneStudio} />;
 }
 
-export function StarterStudio({ embedded = false }: StarterStudioProps) {
-  const initialNetworkConfig = getDashboardNetworkConfig('testnet');
-  const [selectedNetworkKey, setSelectedNetworkKey] = useState(initialNetworkConfig.networkKey);
+function StandaloneStudio({ network }: { network: NetworkKey }) {
+  const workspace = useOracleReadiness(network, 'studio');
+  const initialFlow =
+    useSearchParams().get('workflow') === 'compute' ? 'compute_encrypted' : 'oracle_provider';
+  return <StudioForm key={initialFlow} workspace={workspace} initialFlow={initialFlow} />;
+}
+
+function StudioForm({
+  embedded = false,
+  workspace,
+  initialFlow = 'oracle_provider',
+}: StarterStudioProps & { initialFlow?: 'oracle_provider' | 'compute_encrypted' }) {
+  const {
+    network: selectedNetworkKey,
+    oracleState,
+    oracleStateStatus,
+    retry,
+    oracleKeyMeta,
+    oracleKeyStatus,
+    retryMetadata,
+    setStudioNeedsMetadata,
+  } = workspace;
   const selectedNetworkConfig = getDashboardNetworkConfig(selectedNetworkKey);
   const universalConsumer = selectedNetworkConfig.callbackConsumer;
-  const [flow, setFlow] = useState('oracle_provider');
+  const [flow, setFlow] = useState<StudioFlow>(initialFlow);
+  const settings = useRef<HTMLHeadingElement>(null);
+  const output = useRef<HTMLHeadingElement>(null);
   const [symbol, setSymbol] = useState('TWELVEDATA:NEO-USD');
   const [customUrl, setCustomUrl] = useState('');
   const [jsonPath, setJsonPath] = useState('price');
   const [targetChain, setTargetChain] = useState('neo_n3');
-  const [useEncrypted, setUseEncrypted] = useState(true);
+  const [sealRequested, setSealRequested] = useState(true);
+  const useEncrypted = needsSeal(flow, sealRequested);
   const [useScript, setUseScript] = useState(false);
   const [script, setScript] = useState('');
   const [manualCallbackHash, setManualCallbackHash] = useState(
-    initialNetworkConfig.callbackConsumer
+    selectedNetworkConfig.callbackConsumer
   );
   const [manualCallbackMethod, setManualCallbackMethod] = useState('onOracleResult');
-  const [confidentialJson, setConfidentialJson] = useState(
-    buildDefaultConfidentialPatch('oracle_provider', false, '')
+  const [editedPatch, setEditedPatch] = useState<string | null>(null);
+  const confidentialJson = useMemo(
+    () => editedPatch ?? defaultPatch(flow, useScript, script),
+    [editedPatch, flow, useScript, script]
   );
-  const [encryptedBlob, setEncryptedBlob] = useState('');
-  const [oracleKeyMeta, setOracleKeyMeta] = useState<OracleKeyMeta | null>(null);
-  const [oracleKeyStatus, setOracleKeyStatus] = useState<RuntimeStatus>(ORACLE_KEY_LOADING_STATUS);
-  const [oracleState, setOracleState] = useState<OracleState | null>(null);
-  const [oracleStateStatus, setOracleStateStatus] = useState<RuntimeStatus>(
-    ORACLE_STATE_LOADING_STATUS
-  );
-  const [isEncrypting, setIsEncrypting] = useState(false);
-  const [encryptionError, setEncryptionError] = useState('');
-  const [copiedItem, setCopiedItem] = useState<string | null>(null);
-
-  const loadOracleKey = useCallback(async (networkKey: string) => {
-    setOracleKeyStatus(ORACLE_KEY_LOADING_STATUS);
-    try {
-      const response = await fetch(
-        `/api/oracle/public-key${buildNetworkQueryPart(networkKey, '?')}`
-      );
-      const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-      const meta = parseOracleKeyMeta(body);
-      setOracleKeyMeta(meta);
-      setOracleKeyStatus(
-        evaluateOracleKeyStatus({
-          responseOk: response.ok,
-          responseStatus: response.status,
-          body,
-        })
-      );
-      return meta;
-    } catch (err) {
-      setOracleKeyMeta(null);
-      setOracleKeyStatus({
-        level: 'blocked',
-        label: 'Public key unavailable',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-      return null;
-    }
-  }, []);
-
-  const loadOracleState = useCallback(async (networkKey: string) => {
-    setOracleStateStatus(ORACLE_STATE_LOADING_STATUS);
-    try {
-      const response = await fetch(
-        `/api/onchain/state?limit=20${buildNetworkQueryPart(networkKey, '&')}`
-      );
-      const body = await response.json().catch(() => ({}));
-      const bodyNetworkConfig = getDashboardNetworkConfig(body?.network || networkKey);
-      setSelectedNetworkKey(bodyNetworkConfig.networkKey);
-      setOracleState(readOracleStateFromBody(body));
-      setOracleStateStatus(
-        evaluateOracleStateStatus({
-          responseOk: response.ok,
-          responseStatus: response.status,
-          body,
-          selectedNetworkName: bodyNetworkConfig.name,
-        })
-      );
-    } catch (err) {
-      setOracleState(null);
-      setOracleStateStatus({
-        level: 'blocked',
-        label: 'On-chain state unavailable',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }, []);
+  const [sealing, setSealing] = useState<Sealing | null>(null);
+  const key = oracleKeyStatus.level === 'ready' ? oracleKeyMeta?.public_key : null;
+  const current = sealing?.key === key && useEncrypted ? sealing : null;
+  const encryptedBlob = current?.blob || '';
+  const isEncrypting = current?.pending === true;
+  const encryptionError = current?.error;
 
   useEffect(() => {
-    const browserNetworkConfig = getDashboardNetworkConfig();
-    setSelectedNetworkKey(browserNetworkConfig.networkKey);
-    setManualCallbackHash(browserNetworkConfig.callbackConsumer);
-    void loadOracleKey(browserNetworkConfig.networkKey);
-    void loadOracleState(browserNetworkConfig.networkKey);
-  }, [loadOracleKey, loadOracleState]);
+    if (useEncrypted) return;
+    // The shared Workbench reader may still serve other tabs. Restore its
+    // Studio default on unmount, and leave the fee reader untouched.
+    setStudioNeedsMetadata(false);
+    return () => setStudioNeedsMetadata(true);
+  }, [useEncrypted, setStudioNeedsMetadata]);
 
   useEffect(() => {
-    setEncryptedBlob('');
-    setConfidentialJson(buildDefaultConfidentialPatch(flow, useScript, script));
-  }, [flow, script, useScript]);
+    setSealing((active) => (active?.key === key ? active : null));
+  }, [key]);
+
+  function changeFlow(next: StudioFlow) {
+    setFlow(next);
+    setEditedPatch(null);
+    setSealing(null);
+  }
 
   function applyPreset(preset: PresetId) {
-    if (preset === 'oracle_quote') {
-      setFlow('oracle_provider');
+    const next = presetSettings(preset);
+    changeFlow(next.flow);
+    setTargetChain('neo_n3');
+    setSealRequested(next.sealed);
+    setUseScript(next.useScript);
+    setScript('');
+    if (next.flow === 'oracle_provider') {
       setSymbol('TWELVEDATA:NEO-USD');
       setJsonPath('price');
-      setTargetChain('neo_n3');
-      setUseEncrypted(false);
-      setUseScript(false);
-      setScript('');
-      setConfidentialJson(buildDefaultConfidentialPatch('oracle_provider', false, ''));
-      setEncryptedBlob('');
-      return;
-    }
-
-    if (preset === 'oracle_private_api') {
-      setFlow('oracle_custom');
+    } else if (next.flow === 'oracle_custom') {
       setCustomUrl('');
       setJsonPath('');
-      setTargetChain('neo_n3');
-      setUseEncrypted(true);
-      setUseScript(false);
-      setScript('');
-      setConfidentialJson(
-        JSON.stringify(
-          {
-            headers: {},
-            json_path: '',
-          },
-          null,
-          2
-        )
-      );
-      setEncryptedBlob('');
-      return;
     }
-
-    if (preset === 'oracle_boolean') {
-      setFlow('oracle_custom');
-      setCustomUrl('');
-      setJsonPath('');
-      setTargetChain('neo_n3');
-      setUseEncrypted(true);
-      setUseScript(true);
-      const nextScript = '';
-      setScript(nextScript);
-      setConfidentialJson(
-        JSON.stringify(
-          {
-            headers: {},
-            json_path: '',
-            script: nextScript,
-            entry_point: 'process',
-          },
-          null,
-          2
-        )
-      );
-      setEncryptedBlob('');
-      return;
-    }
-
-    if (preset === 'compute_mask') {
-      setFlow('compute_builtin');
-      setTargetChain('neo_n3');
-      setUseEncrypted(false);
-      setUseScript(false);
-      setConfidentialJson(buildDefaultConfidentialPatch('compute_builtin', false, ''));
-      setEncryptedBlob('');
-      return;
-    }
-
-    setFlow('compute_encrypted');
-    setTargetChain('neo_n3');
-    setUseEncrypted(true);
-    setUseScript(false);
-    setConfidentialJson(buildDefaultConfidentialPatch('compute_encrypted', false, ''));
-    setEncryptedBlob('');
   }
 
   async function encryptPatch() {
-    setIsEncrypting(true);
-    setEncryptionError('');
+    if (!key || isEncrypting) return;
+    const request: Sealing = { key, pending: true };
+    setSealing(request);
     try {
-      const keyMeta = oracleKeyMeta?.public_key
-        ? oracleKeyMeta
-        : await loadOracleKey(selectedNetworkKey);
-
-      if (!keyMeta?.public_key) {
-        throw new Error(oracleKeyStatus.detail || 'Oracle public key unavailable');
-      }
-      const ciphertext = await encryptJsonWithOraclePublicKey(keyMeta.public_key, confidentialJson);
-      setEncryptedBlob(ciphertext);
+      const blob = await encryptJsonWithOraclePublicKey(key, confidentialJson);
+      setSealing((active) => finishSeal(active, request, { blob }));
     } catch (error) {
-      setEncryptedBlob('');
-      setEncryptionError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setIsEncrypting(false);
+      const message = error instanceof Error ? error.message : String(error);
+      setSealing((active) => finishSeal(active, request, { error: message }));
     }
   }
 
-  async function handleCopy(id: string, value: string) {
-    await copyText(value);
-    setCopiedItem(id);
-    setTimeout(() => setCopiedItem(null), 1500);
-  }
-
-  const generated = useMemo(() => {
-    const payload: Record<string, unknown> = { target_chain: targetChain };
-    let requestType = 'privacy_oracle';
-
-    if (flow === 'oracle_provider') {
-      payload.symbol = symbol;
-      if (useEncrypted) {
-        payload.encrypted_payload = encryptedBlob || '<sealed confidential patch>';
-      } else {
-        if (jsonPath.trim()) payload.json_path = jsonPath.trim();
-        if (useScript && script.trim()) {
-          payload.script = script.trim();
-          payload.entry_point = 'process';
-        }
-      }
-      requestType = useEncrypted ? 'privacy_oracle' : 'oracle';
-    } else if (flow === 'oracle_custom') {
-      payload.url = customUrl;
-      if (useEncrypted) {
-        payload.encrypted_params = encryptedBlob || '<sealed confidential patch>';
-      } else {
-        if (jsonPath.trim()) payload.json_path = jsonPath.trim();
-        if (useScript && script.trim()) {
-          payload.script = script.trim();
-          payload.entry_point = 'process';
-        }
-      }
-      requestType = useEncrypted ? 'privacy_oracle' : 'oracle';
-    } else if (flow === 'compute_builtin') {
-      requestType = 'compute';
-      if (useEncrypted) {
-        payload.encrypted_payload =
-          encryptedBlob || buildDefaultConfidentialPatch('compute_builtin', false, '');
-      } else {
-        payload.mode = 'builtin';
-        payload.function = 'privacy.mask';
-        payload.input = { value: '13812345678', unmasked_left: 3, unmasked_right: 4 };
-      }
-    } else {
-      requestType = 'compute';
-      payload.encrypted_payload =
-        encryptedBlob || buildDefaultConfidentialPatch('compute_encrypted', false, '');
-    }
-
-    return { requestType, payload };
-  }, [
-    customUrl,
-    encryptedBlob,
-    flow,
-    jsonPath,
-    script,
-    symbol,
-    targetChain,
-    useEncrypted,
-    useScript,
-  ]);
+  const generated = useMemo(
+    () =>
+      studioPayload({
+        customUrl,
+        encryptedBlob,
+        flow,
+        jsonPath,
+        script,
+        symbol,
+        targetChain,
+        useEncrypted,
+        useScript,
+      }),
+    [customUrl, encryptedBlob, flow, jsonPath, script, symbol, targetChain, useEncrypted, useScript]
+  );
 
   const normalizedCallbackHash = manualCallbackHash.trim();
   const normalizedCallbackMethod = manualCallbackMethod.trim();
@@ -383,11 +186,10 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
     if (!isNeoMethodName(normalizedCallbackMethod)) {
       issues.push('Enter a callback method name using letters, numbers, or underscores.');
     }
-    if (useEncrypted && !encryptedBlob) {
-      issues.push('Encrypt the confidential patch before submitting an encrypted flow.');
-    }
     if (useEncrypted && oracleKeyStatus.level !== 'ready') {
-      issues.push(`${oracleKeyStatus.label}: ${oracleKeyStatus.detail}`);
+      issues.push('Wait for a verified public key before using encrypted snippets.');
+    } else if (useEncrypted && !encryptedBlob) {
+      issues.push('Encrypt the confidential patch before submitting an encrypted flow.');
     }
     if (oracleStateStatus.level !== 'ready') {
       issues.push(`${oracleStateStatus.label}: ${oracleStateStatus.detail}`);
@@ -402,9 +204,6 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
     useEncrypted,
   ]);
 
-  const payloadJson = JSON.stringify(generated.payload, null, 2);
-  const compactPayloadJson = JSON.stringify(generated.payload);
-  const payloadBase64 = useMemo(() => encodeUtf8Base64(compactPayloadJson), [compactPayloadJson]);
   const oracleContract = oracleState?.contract || selectedNetworkConfig.oracleContract;
   const oracleDomain = oracleState?.domain || selectedNetworkConfig.oracleDomain;
   const requestFeeDisplay = oracleState?.request_fee_display || 'unverified';
@@ -412,22 +211,10 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
     (status) => status.level !== 'ready'
   );
   const readinessAccent = getReadinessAccent(readinessMessages);
-  const neoN3Snippet = buildNeoRequestContractCall({
-    requestType: generated.requestType,
-    compactPayloadJson,
-  });
-
-  const neoRpcInvoke = buildNeoRequestInvoke({
-    oracleContract,
-    requestType: generated.requestType,
-    payloadBase64,
-    callbackHash: callbackHashForSnippet,
-    callbackMethod: callbackMethodForSnippet,
-  });
-  const callbackQueryTemplate = buildCallbackQueryTemplate(callbackHashForSnippet);
-
+  const retryFee = oracleStateStatus.level === 'blocked' || oracleStateStatus.level === 'warning';
+  const retryKey = useEncrypted && oracleKeyStatus.level === 'blocked';
   return (
-    <div className={embedded ? 'fade-up' : 'fade-in'}>
+    <div data-studio="" className={[embedded ? 'fade-up' : 'fade-in', styles.studio].join(' ')}>
       {!embedded && (
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem' }}>
@@ -487,14 +274,14 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
             lineHeight: 1.6,
           }}
         >
-          Pick a user flow, choose a data source or built-in function, optionally encrypt the
-          confidential patch in-browser, and Morpheus will generate the payload and Neo N3 request
-          snippet you need next.
+          Choose a preset, edit the fields and preview a Neo N3 request. This tool does not submit
+          transactions.
         </p>
       )}
 
       {readinessMessages.length > 0 && (
         <div
+          role="status"
           className="card-industrial"
           style={{
             padding: '1.25rem 1.5rem',
@@ -512,6 +299,19 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                 {status.detail}
               </p>
             ))}
+            {(retryFee || retryKey) && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifySelf: 'start' }}
+                onClick={() => {
+                  if (retryFee) retry();
+                  if (retryKey) retryMetadata();
+                }}
+              >
+                Retry status
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -531,17 +331,40 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
           <span style={{ color: 'var(--text-secondary)' }}>
             Oracle: <code>{oracleDomain || oracleContract || 'unverified'}</code>
           </span>
-          <span style={{ color: 'var(--text-secondary)' }}>
+          <div role="status" style={{ color: 'var(--text-secondary)' }}>
             Fee: <code>{requestFeeDisplay}</code>
-          </span>
+            {oracleState?.observed_at && (
+              <div className="workflow-fee-check">
+                <time dateTime={oracleState.observed_at} title={oracleState.observed_at}>
+                  Checked {oracleState.observed_at.slice(11, 19)} UTC
+                </time>
+                <button type="button" className="workflow-retry" onClick={retry}>
+                  Refresh fee
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       <PresetBar onApplyPreset={applyPreset} />
+      <button type="button" className={styles.jump} onClick={() => output.current?.focus()}>
+        <ArrowDown size={16} aria-hidden /> View output
+      </button>
 
-      <div className="grid grid-2" style={{ gap: '2rem', alignItems: 'start' }}>
-        <div className="card-industrial" style={{ padding: '1.75rem' }}>
-          <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>1. Configure Flow</h3>
+      <div
+        className="grid"
+        style={{
+          gap: '2rem',
+          alignItems: 'start',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 24rem), 1fr))',
+          overflowWrap: 'anywhere',
+        }}
+      >
+        <div className={'card-industrial ' + styles.panel}>
+          <h3 tabIndex={-1} ref={settings}>
+            1. Configure Flow
+          </h3>
 
           <div style={{ display: 'grid', gap: '1rem' }}>
             <label>
@@ -557,12 +380,13 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
               <select
                 className="neo-select"
                 value={flow}
-                onChange={(event) => setFlow(event.target.value)}
+                onChange={(event) => changeFlow(event.target.value as StudioFlow)}
               >
-                <option value="oracle_provider">Oracle: Built-in Provider</option>
-                <option value="oracle_custom">Oracle: Custom URL</option>
-                <option value="compute_builtin">Compute: Built-in Function</option>
-                <option value="compute_encrypted">Compute: Encrypted Built-in</option>
+                {Object.entries(flows).map(([id, label]) => (
+                  <option value={id} key={id}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
 
@@ -622,7 +446,10 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                   <input
                     className="neo-input"
                     value={symbol}
-                    onChange={(event) => setSymbol(event.target.value)}
+                    onChange={(event) => {
+                      setSealing(null);
+                      setSymbol(event.target.value);
+                    }}
                   />
                 </label>
               </>
@@ -642,7 +469,10 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                 <input
                   className="neo-input"
                   value={customUrl}
-                  onChange={(event) => setCustomUrl(event.target.value)}
+                  onChange={(event) => {
+                    setSealing(null);
+                    setCustomUrl(event.target.value);
+                  }}
                 />
               </label>
             )}
@@ -684,6 +514,7 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                 {useScript && (
                   <textarea
                     className="code-editor"
+                    aria-label="Reduction script"
                     value={script}
                     onChange={(event) => setScript(event.target.value)}
                     style={{ minHeight: '140px' }}
@@ -713,10 +544,26 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
               <input
                 type="checkbox"
                 checked={useEncrypted}
-                onChange={(event) => setUseEncrypted(event.target.checked)}
+                disabled={flow === 'compute_encrypted'}
+                onChange={(event) => {
+                  setSealing(null);
+                  setSealRequested(event.target.checked);
+                }}
               />
               Seal sensitive fields before submission
             </label>
+            {flow === 'compute_encrypted' && (
+              <p className={styles.hint}>
+                This preset requires a sealed payload. Fill in the base, exponent and modulus in the
+                JSON patch.
+              </p>
+            )}
+            {useEncrypted && useScript && flow === 'oracle_custom' && (
+              <p className={styles.hint}>
+                Add the process function to the script field in the JSON patch for your boolean
+                check.
+              </p>
+            )}
 
             <label>
               <div
@@ -728,8 +575,11 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
               >
                 Direct Wallet Callback Hash
               </div>
-              <input
-                className="neo-input"
+              <textarea
+                className={'neo-input ' + styles.hash}
+                rows={2}
+                spellCheck={false}
+                autoCapitalize="none"
                 value={manualCallbackHash}
                 onChange={(event) => setManualCallbackHash(event.target.value)}
                 aria-invalid={!isHash160(normalizedCallbackHash)}
@@ -749,7 +599,7 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                   fontSize: '0.85rem',
                 }}
               >
-                Callback Method
+                Direct Wallet Callback Method
               </div>
               <input
                 className="neo-input"
@@ -781,7 +631,10 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                   <textarea
                     className="code-editor"
                     value={confidentialJson}
-                    onChange={(event) => setConfidentialJson(event.target.value)}
+                    onChange={(event) => {
+                      setSealing(null);
+                      setEditedPatch(event.target.value);
+                    }}
                     style={{ minHeight: '180px' }}
                   />
                 </label>
@@ -797,22 +650,12 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
                   <button
                     className="btn-ata"
                     onClick={() => void encryptPatch()}
-                    disabled={isEncrypting || oracleKeyStatus.level !== 'ready'}
+                    disabled={isEncrypting || !key}
                     title={oracleKeyStatus.level !== 'ready' ? oracleKeyStatus.detail : undefined}
                     style={{ justifyContent: 'center' }}
                   >
                     {isEncrypting ? 'Encrypting...' : 'Encrypt Patch Locally'}
                   </button>
-                  {encryptedBlob && (
-                    <button
-                      className="btn-secondary"
-                      style={{ border: '1px solid var(--border-dim)' }}
-                      onClick={() => void handleCopy('ciphertext', encryptedBlob)}
-                    >
-                      <Copy size={14} />{' '}
-                      {copiedItem === 'ciphertext' ? 'Copied Ciphertext' : 'Copy Ciphertext'}
-                    </button>
-                  )}
                 </div>
 
                 {encryptionError && <EncryptionErrorBanner message={encryptionError} />}
@@ -823,58 +666,54 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
           </div>
         </div>
 
-        <div className="card-industrial" style={{ padding: '1.75rem' }}>
-          <h3 style={{ marginTop: 0, marginBottom: '1rem' }}>2. Use The Output</h3>
-
-          <div style={{ display: 'grid', gap: '1rem' }}>
+        <div className={'card-industrial ' + styles.panel} data-studio-output="">
+          <h3 tabIndex={-1} ref={output}>
+            2. Preview output
+          </h3>
+          <div className={styles.output}>
             {snippetIssues.length > 0 && <SnippetIssuesBanner issues={snippetIssues} />}
-
             <RequestTypePanel requestType={generated.requestType} />
-
-            <CodeBlock language="json" title="Payload JSON" code={payloadJson} />
-            <CodeBlock language="csharp" title="Neo N3 Request Snippet" code={neoN3Snippet} />
-            <CodeBlock
-              language="text"
-              title="Payload ByteArray (Base64 UTF-8)"
-              code={payloadBase64}
-            />
-            <CodeBlock
-              language="json"
-              title="Neo N3 RPC invokeFunction Params"
-              code={neoRpcInvoke}
-            />
-            <CodeBlock
-              language="json"
-              title="Callback Query Template"
-              code={callbackQueryTemplate}
-            />
-
-            <NeoLineManualEntryPanel
-              oracleHash={oracleContract}
-              requestType={generated.requestType}
+            <StudioOutput
+              generated={generated}
+              oracleContract={oracleContract}
               callbackHash={callbackHashForSnippet}
               callbackMethod={callbackMethodForSnippet}
             />
+            <button type="button" className={styles.jump} onClick={() => settings.current?.focus()}>
+              <ArrowUp size={16} aria-hidden /> Edit settings
+            </button>
+            <details className={styles.notes}>
+              <summary>Wallet entry and call arguments</summary>
+              <NeoLineManualEntryPanel
+                oracleHash={oracleContract}
+                requestType={generated.requestType}
+                callbackHash={callbackHashForSnippet}
+                callbackMethod={callbackMethodForSnippet}
+              />
 
-            <NeoN3CallArgumentsPanel
-              requestType={generated.requestType}
-              callbackHash={callbackHashForSnippet}
-              callbackMethod={callbackMethodForSnippet}
-              requestFeeDisplay={requestFeeDisplay}
-            />
+              <NeoN3CallArgumentsPanel
+                requestType={generated.requestType}
+                callbackHash={callbackHashForSnippet}
+                callbackMethod={callbackMethodForSnippet}
+                requestFeeDisplay={requestFeeDisplay}
+              />
+            </details>
+            <details className={styles.notes}>
+              <summary>Test mode and callback readback</summary>
+              <ZeroCodeTestModePanel
+                universalConsumer={universalConsumer}
+                oracleHash={oracleContract}
+                environmentLabel={selectedNetworkConfig.label}
+                neoGasHash={neoGasHash}
+              />
 
-            <ZeroCodeTestModePanel
-              universalConsumer={universalConsumer}
-              oracleHash={oracleContract}
-              environmentLabel={selectedNetworkConfig.label}
-              neoGasHash={neoGasHash}
-            />
-
-            <CallbackReadbackPanel
-              requestType={generated.requestType}
-              oracleHash={oracleContract}
-              universalConsumer={universalConsumer}
-            />
+              <CallbackReadbackPanel
+                network={selectedNetworkKey}
+                requestType={generated.requestType}
+                oracleHash={oracleContract}
+                universalConsumer={universalConsumer}
+              />
+            </details>
           </div>
         </div>
       </div>
@@ -882,7 +721,7 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
       {!embedded && (
         <div className="grid grid-2" style={{ gap: '1.5rem', marginTop: '2.5rem' }}>
           <Link
-            href="/docs/templates"
+            href={`/docs/templates?network=${selectedNetworkKey}`}
             className="card-industrial"
             style={{ padding: '1.75rem', textDecoration: 'none' }}
           >
@@ -897,13 +736,13 @@ export function StarterStudio({ embedded = false }: StarterStudioProps) {
             </p>
           </Link>
           <Link
-            href="/explorer"
+            href={`/explorer?network=${selectedNetworkKey}${flow.startsWith('compute_') ? '&workflow=compute' : ''}`}
             className="card-industrial"
             style={{ padding: '1.75rem', textDecoration: 'none' }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                Open Explorer
+                Open Workbench
               </span>
               <ArrowRight size={18} color="var(--neo-green)" />
             </div>

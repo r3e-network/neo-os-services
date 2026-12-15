@@ -860,9 +860,13 @@ Order matters: there must never be a moment when nothing owns custody.
    **Web control-plane migration status (done):** `apps/web` no longer signs anything.
    `fulfillNeoN3RequestViaBackend` and `queueNeoN3AutomationViaBackend` used to build
    and sign these same invocations locally from the updater/relayer WIF
-   (`resolveNeoN3UpdaterSigner`, since deleted); they now POST the JSON contract
-   params to the worker's `/txproxy/invoke` with the runtime bearer token, and the
-   worker custody-signs as the updater. The feed-tick route no longer resolves
+   (`resolveNeoN3UpdaterSigner`, since deleted). During manual recovery these
+   helpers can POST contract parameters to an explicitly configured historical
+   worker's `/txproxy/invoke` with the runtime bearer token. The measured Rust
+   host has no such route. Production Web checks compatibility before sending
+   the request and returns 503 if the worker is unavailable. Normal fulfillment
+   follows the [Rust relayer ownership rules](PRODUCTION_RUST_TOPOLOGY.md#transaction-ownership-and-manual-recovery).
+   The feed-tick route no longer resolves
    updater/relayer WIFs and forward them inside the `/oracle/feed` body (the worker's
    feed lane is custody-side); `feed-sync.ts` dropped its `wif`/`private_key`
    plumbing, and callback-broadcast now rejects raw signer material outright like

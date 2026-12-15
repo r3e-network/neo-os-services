@@ -849,21 +849,3 @@ export function handleComputeFunctions() {
   const functions = listBuiltinComputeFunctions();
   return json(200, { functions, names: functions.map((item) => item.name) });
 }
-
-export function handleComputeJobs(jobId = null) {
-  if (jobId) {
-    return json(200, {
-      id: jobId,
-      status: 'completed',
-      mode: 'morpheus-compute',
-      result: null,
-      note: 'Job detail response served by the Morpheus compute module.',
-    });
-  }
-
-  return json(200, {
-    jobs: [],
-    mode: 'morpheus-compute',
-    note: 'Morpheus compute exposes built-in and script-driven off-chain functions from the same trusted worker runtime.',
-  });
-}

@@ -218,3 +218,167 @@ describe('runtime health network isolation', () => {
     });
   });
 });
+
+describe('overlapping runtime probes', () => {
+  it('shares one read across health, status and dashboard consumers only while pending', async () => {
+    const { GET: health } = await import('../app/api/runtime/health/route');
+    const { GET: status } = await import('../app/api/runtime/status/route');
+    const { buildRuntimeStatusSnapshotForNetwork } = await import('./runtime-status');
+    const fetcher = vi.fn(async () =>
+      Response.json({ network: 'mainnet', ready: true, status: 'ok' })
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const request = new Request('https://example.test/api/runtime/health?network=mainnet');
+    const [raw, summary, ...dashboard] = await Promise.all([
+      health(request),
+      status(request),
+      ...Array.from({ length: 30 }, () => buildRuntimeStatusSnapshotForNetwork('mainnet')),
+    ] as const);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(raw.status).toBe(200);
+    expect(await summary.json()).toMatchObject({ runtime: { status: 'operational' } });
+    expect(dashboard.every((row) => row.runtime.health.ready)).toBe(true);
+    await fetchBoxHealth('mainnet');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps networks, endpoint changes and mutable results independent', async () => {
+    process.env.MORPHEUS_BOX_HEALTH_URL_MAINNET = 'https://box.test/health';
+    process.env.MORPHEUS_BOX_HEALTH_URL_TESTNET = 'https://box.test/health';
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        network: 'testnet',
+        ready: true,
+        nested: { value: 1 },
+      })
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const first = fetchBoxHealth('testnet');
+    const duplicate = fetchBoxHealth('testnet');
+    const mainnet = fetchBoxHealth('mainnet');
+    process.env.MORPHEUS_BOX_HEALTH_URL_TESTNET = 'https://new-box.test/health';
+    const changed = fetchBoxHealth('testnet');
+    const [a, b, c, d] = await Promise.all([first, duplicate, mainnet, changed]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(c.ok).toBe(false);
+    expect(d.ok).toBe(true);
+    (a.body as { nested: { value: number } }).nested.value = 0;
+    expect(b.body).toMatchObject({ nested: { value: 1 } });
+  });
+
+  it('releases all waiters on timeout and permits an immediate fresh probe', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi
+      .fn(async () => Response.json({ network: 'mainnet', ready: true }))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetcher);
+    const requests = Promise.all([fetchBoxHealth('mainnet'), fetchBoxHealth('mainnet')]);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect((await requests).map((result) => result.ok)).toEqual([false, false]);
+    expect((await fetchBoxHealth('mainnet')).ok).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([{ degraded: true }, { ok: false }, { error: 'offline' }, { neo_n3: { error: 'down' } }])(
+    'refuses contradictory ready responses with %j',
+    async (failure) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            network: 'mainnet',
+            status: 'ok',
+            ready: true,
+            ...failure,
+          })
+        )
+      );
+      expect(await fetchBoxHealth('mainnet')).toMatchObject({
+        ok: false,
+        status: 503,
+        body: { ready: false, error: 'runtime_not_ready' },
+      });
+    }
+  );
+
+  it('decodes UTF-8 split across stream chunks', async () => {
+    const data = new TextEncoder().encode(
+      JSON.stringify({ network: 'mainnet', ready: true, note: '服务' })
+    );
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of data) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(stream))
+    );
+    expect(await fetchBoxHealth('mainnet')).toMatchObject({ ok: true, body: { note: '服务' } });
+  });
+});
+
+describe('runtime request lifetimes', () => {
+  it('cancels a stalled stream once both HTTP callers leave and immediately permits a fresh probe', async () => {
+    vi.useFakeTimers();
+    const { GET: health } = await import('../app/api/runtime/health/route');
+    const { GET: status } = await import('../app/api/runtime/status/route');
+    const cancelled = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({ cancel: cancelled });
+    const fetcher = vi
+      .fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({ network: 'mainnet', ready: true, status: 'ok' })
+      )
+      .mockResolvedValueOnce(new Response(stream));
+    vi.stubGlobal('fetch', fetcher);
+    const a = new AbortController();
+    const b = new AbortController();
+    const url = 'https://example.test/api/runtime/health?network=mainnet';
+    const first = health(new Request(url, { signal: a.signal }));
+    const second = status(new Request(url, { signal: b.signal }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const signal = fetcher.mock.calls[0]?.[1]?.signal;
+    a.abort();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(signal?.aborted).toBe(false);
+    b.abort();
+    const stopped = signal?.aborted;
+    const next = health(new Request(url));
+    const count = fetcher.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10);
+    const streamClosed = cancelled.mock.calls.length;
+    const timers = vi.getTimerCount();
+    await vi.advanceTimersByTimeAsync(8000);
+    const responses = await Promise.all([first, second, next]);
+    expect({ stopped, count, streamClosed, timers, codes: responses.map((r) => r.status) }).toEqual(
+      {
+        stopped: true,
+        count: 2,
+        streamClosed: 1,
+        timers: 0,
+        codes: [499, 499, 200],
+      }
+    );
+    expect(responses[0].headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('leaves a shared read alive for the remaining reader', async () => {
+    const { GET: health } = await import('../app/api/runtime/health/route');
+    const a = new AbortController();
+    const fetcher = vi.fn(async () =>
+      Response.json({ network: 'mainnet', ready: true, status: 'ok' })
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const url = 'https://example.test/api/runtime/health?network=mainnet';
+    const cancelled = health(new Request(url, { signal: a.signal }));
+    const active = health(new Request(url));
+    a.abort();
+    const later = health(new Request(url, { signal: a.signal }));
+    expect((await active).status).toBe(200);
+    expect((await cancelled).status).toBe(499);
+    expect((await later).status).toBe(499);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

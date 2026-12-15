@@ -1,0 +1,239 @@
+.catalog,
+.reference,
+.adapters,
+.guide {
+  background: var(--bg-card);
+  border: 1px solid var(--border-dim);
+  border-radius: var(--ns-radius-md);
+  --inset: var(--workflow-padding, 1.15rem);
+}
+.toolbar,
+.heading,
+.title,
+.reference summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.toolbar {
+  padding: 0.85rem var(--inset);
+  flex-wrap: wrap;
+}
+.title {
+  justify-content: flex-start;
+  color: var(--text-primary);
+  font-size: 0.93rem;
+  margin: 0;
+}
+.title svg {
+  color: #5a43cb;
+}
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 15rem;
+  color: var(--text-secondary);
+}
+.search svg {
+  position: absolute;
+  left: 0.8rem;
+  pointer-events: none;
+}
+.search input {
+  min-height: 44px;
+  padding-left: 2.3rem;
+  font-family: inherit;
+}
+.selection {
+  margin: 0 var(--inset);
+  padding: 0.95rem 1rem;
+  border: 1px solid #dedaf8;
+  border-radius: 14px;
+  background: linear-gradient(122deg, #f4f2ff, #f5fafc);
+}
+.heading {
+  flex-wrap: wrap;
+}
+.heading strong {
+  font-size: 1.04rem;
+  line-height: 1.3;
+}
+.heading span {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: #315b58;
+  background: #ddf8ef;
+  border-radius: 99px;
+  padding: 0.25rem 0.6rem;
+}
+.selection > code {
+  display: block;
+  margin-top: 0.22rem;
+  font: 600 0.8rem/1.4 var(--font-mono);
+  color: #4935a8;
+  user-select: all;
+}
+.selection dl,
+.adapter dl {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0.72rem 0 0;
+  gap: 0.45rem 1.6rem;
+}
+.selection dt,
+.adapter dt {
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+}
+.selection dd,
+.adapter dd {
+  margin: 0.1rem 0 0;
+  font: 600 0.82rem/1.45 var(--font-mono);
+}
+.selection p,
+.adapter p,
+.guide p {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  margin: 0.56rem 0 0;
+}
+.pairs {
+  margin: 0.9rem var(--inset) var(--inset);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 7px;
+  max-height: 299px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.pairs button {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-dim);
+  color: var(--text-secondary);
+  min-height: 44px;
+  cursor: pointer;
+  font: 0.76rem var(--font-mono);
+  border-radius: var(--ns-radius-xs);
+}
+.pairs button:hover,
+.pairs button:focus-visible {
+  border-color: #6047db;
+  color: #4935a8;
+}
+.pairs button:focus-visible {
+  outline-offset: -3px;
+}
+.pairs button[aria-pressed='true'] {
+  background: #eae7ff;
+  border-color: #7763dc;
+  color: #3f299f;
+  font-weight: 700;
+}
+.empty {
+  padding: 1.3rem var(--inset);
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+}
+.empty button {
+  min-height: 44px;
+}
+.reference summary,
+.adapters > h3,
+.adapter,
+.guide {
+  padding: var(--inset);
+}
+.reference summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.reference summary::-webkit-details-marker {
+  display: none;
+}
+.reference[open] summary svg {
+  transform: rotate(180deg);
+}
+.reference table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.81rem;
+  text-align: left;
+}
+.reference th,
+.reference td {
+  border-top: 1px solid var(--border-dim);
+  padding: 0.76rem;
+}
+.reference td {
+  color: var(--text-secondary);
+}
+.reference tbody th,
+.reference td[data-label='TwelveData'],
+.adapter strong {
+  font-family: var(--font-mono);
+}
+.adapter {
+  border-top: 1px solid var(--border-dim);
+}
+.adapter strong {
+  font-size: 0.9rem;
+}
+.guide h3 {
+  margin: 0;
+  font-size: 0.94rem;
+}
+.guide p + h3 {
+  margin-top: 1rem;
+}
+@container (max-width: 650px) {
+  .reference thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .reference table,
+  .reference tbody,
+  .reference tr,
+  .reference th,
+  .reference td {
+    display: block;
+  }
+  .reference tr {
+    border-top: 1px solid var(--border-dim);
+    padding: var(--inset);
+  }
+  .reference th,
+  .reference td {
+    border: 0;
+    padding: 0.16rem 0;
+  }
+  .reference td[data-label]::before {
+    content: attr(data-label);
+    display: inline-block;
+    margin-right: 0.5rem;
+    color: var(--text-primary);
+    font: 600 0.75rem var(--font-sans, sans-serif);
+  }
+}
+@container (max-width: 460px) {
+  .selection {
+    padding: 0.74rem;
+  }
+  .selection dl,
+  .adapter dl {
+    gap: 0.35rem 0.9rem;
+  }
+  .pairs {
+    max-height: 248px;
+  }
+}

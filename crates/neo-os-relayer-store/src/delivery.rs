@@ -304,6 +304,44 @@ impl<T: HttpTransport> DeliveryStore<'_, T> {
         decode_job(result)
     }
 
+    /// Claim only the job bound to this sponsor request. A generic queue
+    /// claim may lease another caller's transaction and must never substitute.
+    pub fn sponsor_claim(
+        &self,
+        key: &str,
+        account: &str,
+        owner: &str,
+        lease_ms: u64,
+        now_ms: u64,
+    ) -> Result<Option<DeliveryJob>, String> {
+        let result = self.rpc(
+            "sponsor_claim",
+            json!({
+                "p_network": self.client.config().network,
+                "p_account": account,
+                "p_job": key,
+                "p_owner": owner,
+                "p_lease_ms": lease_ms,
+            }),
+            now_ms,
+        )?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        let job = decode_job(result)?;
+        if job.job_key != key
+            || job.kind != "sponsor"
+            || job.chain != "neo_n3"
+            || !matches!(
+                job.status,
+                DeliveryStatus::Processing | DeliveryStatus::BroadcastUnknown
+            )
+        {
+            return Err("unexpected sponsor claim".into());
+        }
+        Ok(Some(job))
+    }
+
     /// A delivery transition that passes `data` to the store **verbatim**.
     ///
     /// [`Self::transition`] wraps the `prepared` stage in the feed lane's

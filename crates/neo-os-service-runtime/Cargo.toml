@@ -6,4 +6,4 @@ license.workspace = true
 description = "Shared lifecycle primitives for neo-os Rust service processes"
 
 [dependencies]
-tokio = { version = "1", features = ["signal"] }
+tokio = { version = "1", features = ["signal", "macros"] }

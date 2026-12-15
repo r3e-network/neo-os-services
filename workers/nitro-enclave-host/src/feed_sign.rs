@@ -108,7 +108,7 @@ pub fn handle_feed_sign(
     // alias. The mjs's `unsupported feed chain` 400 is unreachable there
     // (normalizeChain only returns these three) and stays unreachable here.
 
-    let symbols: Vec<String> = match body.get("symbols") {
+    let mut symbols: Vec<String> = match body.get("symbols") {
         Some(serde_json::Value::Array(items)) => items
             .iter()
             .map(|item| enclave_trim_string(Some(item)))
@@ -163,6 +163,41 @@ pub fn handle_feed_sign(
     };
     let onchain_state = normalize_onchain_state(raw_state);
 
+    // Only an explicit TestNet request may defer otherwise eligible pairs.
+    // The relayer journals a single transaction per interval, and merges only
+    // its confirmed pair into the baseline. Order cold starts and equal times
+    // by configuration so fee passes with identical inputs stay deterministic.
+    let oldest_due = match body.get("pair_selection") {
+        None => false,
+        Some(value) if write_mode == "updateFeed" && value.as_str() == Some("oldest_due") => true,
+        Some(_) => return Err(http_error(400, "unsupported Neo N3 feed pair_selection")),
+    };
+    let retry_turn = match body.get("pair_retry_turn") {
+        None => None,
+        Some(turn) => Some(
+            turn.as_u64()
+                .filter(|n| oldest_due && *n > 0)
+                .ok_or_else(|| http_error(400, "invalid Neo N3 feed pair_retry_turn"))?,
+        ),
+    };
+    if oldest_due {
+        let mut seen = std::collections::BTreeSet::new();
+        symbols.retain(|symbol| seen.insert(symbol.clone()));
+        // The retry slot uses fixed configuration order. Reordering by age
+        // first would move the slot as other symbols are confirmed. A missing,
+        // rejected or recent preferred symbol still falls through to oldest.
+        let preferred = retry_turn.map(|turn| {
+            let index = ((turn - 1) % symbols.len() as u64) as usize;
+            symbols[index].clone()
+        });
+        let timestamp = |symbol: &str| onchain_state.get(symbol).map_or(0.0, |record| record.ts);
+        symbols.sort_by(|a, b| {
+            (preferred.as_ref() != Some(a))
+                .cmp(&(preferred.as_ref() != Some(b)))
+                .then_with(|| timestamp(a).total_cmp(&timestamp(b)))
+        });
+    }
+
     let nonce = normalize_hex_value(body.get("nonce"));
     let now = match body.get("now") {
         Some(value) => {
@@ -214,6 +249,13 @@ pub fn handle_feed_sign(
             skipped.push(serde_json::json!({
                 "symbol": symbol,
                 "reason": plan.rejected.unwrap_or("unchanged_recent"),
+            }));
+            continue;
+        }
+        if oldest_due && !planned_pairs.is_empty() {
+            skipped.push(serde_json::json!({
+                "symbol": symbol,
+                "reason": "deferred_single_write",
             }));
             continue;
         }
@@ -1351,7 +1393,7 @@ struct FeedPlan {
     rejected: Option<&'static str>,
 }
 
-/// `planFeedUpdate` (feed-pusher.mjs:37) — the single-writer push decision,
+/// `planFeedUpdate` (feed-pusher.mjs) — the single-writer push decision,
 /// comparison-for-comparison. A signed batch must never regress the on-chain
 /// round OR timestamp.
 fn plan_feed_update(
@@ -1383,15 +1425,18 @@ fn plan_feed_update(
             };
         }
     }
-    let recent = current.round > 0.0 && now - current.round < thresholds.max_stale_sec;
+    // N3 and Neo X store Unix seconds separately from the round sequence.
+    // A flat quote cannot repair a future timestamp: writes must not rewind it.
+    let future = current.ts > now;
+    let recent = current.ts > 0.0 && !future && now - current.ts < thresholds.max_stale_sec;
     let unchanged = current.price > 0.0
         && ((new_price - current.price).abs() / current.price) * 10000.0 < thresholds.threshold_bps;
-    if recent && unchanged {
+    if unchanged && (recent || future) {
         return FeedPlan {
             push: false,
             round: current.round,
             ts: current.ts,
-            rejected: None,
+            rejected: future.then_some("future_timestamp"),
         };
     }
     FeedPlan {

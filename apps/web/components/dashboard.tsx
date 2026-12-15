@@ -1,9 +1,12 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { jumpToWorkbench, workflowUrl, type DashboardTabId } from '@/lib/network-navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
+  ArrowRight,
   BookOpen,
   Box,
   CheckCircle2,
@@ -17,9 +20,9 @@ import {
   Trash2,
 } from 'lucide-react';
 
-import type { ProviderSummary } from '@/lib/dashboard-types';
+import { useOracleReadiness } from './dashboard/useOracleReadiness';
+import type { NetworkKey } from '@/lib/networks';
 
-type DashboardTabId = 'overview' | 'providers' | 'oracle' | 'compute' | 'studio' | 'devhub';
 type CopyState = 'idle' | 'copied' | 'failed';
 
 type WorkflowTab = {
@@ -27,19 +30,22 @@ type WorkflowTab = {
   label: string;
   description: string;
   status: string;
+  action: string;
   icon: LucideIcon;
 };
 
 const WORKFLOW_TABS: WorkflowTab[] = [
   {
     id: 'oracle',
+    action: 'Compose Request',
     label: 'Oracle Requests',
     description: 'Encrypt private fields and generate on-chain Oracle.request packages.',
-    status: 'NEP-21 ready',
+    status: 'NEP-21 requests',
     icon: Box,
   },
   {
     id: 'compute',
+    action: 'Open Compute',
     label: 'Private Compute',
     description: 'Author JS/WASM compute payloads and prepare callback verification templates.',
     status: 'TEE payloads',
@@ -47,6 +53,7 @@ const WORKFLOW_TABS: WorkflowTab[] = [
   },
   {
     id: 'providers',
+    action: 'Browse Pairs',
     label: 'Data Catalog',
     description: 'Provider adapters, canonical feed keys, pair semantics, and storage units.',
     status: 'Feed catalog',
@@ -54,6 +61,7 @@ const WORKFLOW_TABS: WorkflowTab[] = [
   },
   {
     id: 'studio',
+    action: 'Open Studio',
     label: 'Starter Studio',
     description: 'Guided templates for oracle, compute, NeoDID, and developer onboarding.',
     status: 'Templates',
@@ -61,6 +69,7 @@ const WORKFLOW_TABS: WorkflowTab[] = [
   },
   {
     id: 'devhub',
+    action: 'View Examples',
     label: 'Developer Hub',
     description: 'Reference snippets, API entry points, contract flow notes, and handoff material.',
     status: 'Docs',
@@ -68,6 +77,7 @@ const WORKFLOW_TABS: WorkflowTab[] = [
   },
   {
     id: 'overview',
+    action: 'View Runtime',
     label: 'Runtime Status',
     description: 'Runtime health, on-chain state, feed synchronization, and attestation anchors.',
     status: 'Reference',
@@ -105,62 +115,49 @@ const StarterStudio = dynamic(
   { loading: () => <TabFallback /> }
 );
 
-export function Dashboard() {
-  const [activeTab, setActiveTab] = useState<DashboardTabId>('oracle');
-  const [output, setOutput] = useState<string>('');
-  const [providers, setProviders] = useState<ProviderSummary[]>([]);
-  const [isProvidersLoading, setIsProvidersLoading] = useState(false);
-  const [providersError, setProvidersError] = useState<string | null>(null);
-  const [providerRetryKey, setProviderRetryKey] = useState(0);
+function useActiveWorkflow() {
+  const selected = useSearchParams().get('workflow');
+  return WORKFLOW_TABS.find((tab) => tab.id === selected) ?? WORKFLOW_TABS[0];
+}
+
+// A local fragment retains the active editor, its unsaved input and the
+// selected network. No route navigation or repeated Oracle checks are needed.
+export function WorkbenchLink() {
+  const workflow = useActiveWorkflow();
+  return (
+    <a href="#oracle-workbench" className="workbench-primary-action" onClick={jumpToWorkbench}>
+      {workflow.action} <ArrowRight size={16} aria-hidden />
+    </a>
+  );
+}
+
+export function Dashboard({ network }: { network: NetworkKey }) {
+  // Derive the workflow on the first render, before any Oracle checks can
+  // run. Only a known tab ID crosses network boundaries, never form data.
+  const activeWorkflow = useActiveWorkflow();
+  const activeTab = activeWorkflow.id;
+  const oracleWorkflow =
+    activeTab === 'oracle' || activeTab === 'compute' || activeTab === 'studio' ? activeTab : null;
+  const readiness = useOracleReadiness(network, oracleWorkflow);
+  const [output, setRunOutput] = useState('');
+  const packageVisible = useRef(false);
   const [copyState, setCopyState] = useState<CopyState>('idle');
+  // Keep the monitor's polling effect independent of output and clipboard updates.
+  const setOutput = useCallback((value: string, isPackage = false) => {
+    packageVisible.current = isPackage;
+    setCopyState('idle');
+    setRunOutput(value);
+  }, []);
+  function clearPackageOutput() {
+    if (packageVisible.current) setOutput('');
+  }
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (activeTab !== 'providers' || providers.length > 0) {
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      setIsProvidersLoading(true);
-      setProvidersError(null);
-      try {
-        const providersRes = await fetch('/api/providers');
-        const providersBody = await providersRes.json().catch(() => ({}));
-        if (!providersRes.ok) {
-          throw new Error(`Provider API returned ${providersRes.status}`);
-        }
-        if (!cancelled && Array.isArray(providersBody.providers)) {
-          setProviders(providersBody.providers);
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (!cancelled) {
-          setProvidersError(message);
-          setOutput(`Provider catalog failed to load: ${message}`);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsProvidersLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, providerRetryKey, providers.length]);
 
   useEffect(() => {
     return () => {
       if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
     };
   }, []);
-
-  const activeWorkflow = useMemo(
-    () => WORKFLOW_TABS.find((tab) => tab.id === activeTab) ?? WORKFLOW_TABS[0],
-    [activeTab]
-  );
 
   const handleCopy = async () => {
     if (!output) return;
@@ -174,19 +171,13 @@ export function Dashboard() {
     copyResetTimer.current = setTimeout(() => setCopyState('idle'), 2000);
   };
 
-  const outputMessage =
-    output ||
-    [
-      'NeoOS workbench is ready.',
-      'Run an oracle, compute, catalog, or network workflow to see payloads and status here.',
-    ].join('\n');
+  const outputMessage = output || activeWorkflow.description;
 
   return (
-    <div className="dashboard-shell fade-in">
+    <div className="dashboard-shell fade-in" data-workflow={activeTab}>
       <aside className="dashboard-sidebar" aria-label="Workbench workflows">
         <div className="dashboard-sidebar-header">
-          <span>Workbench</span>
-          <strong>Focus flow</strong>
+          <strong>Workflows</strong>
         </div>
         <nav className="dashboard-tab-list">
           {WORKFLOW_TABS.map((tab) => {
@@ -198,7 +189,16 @@ export function Dashboard() {
                 type="button"
                 className={`dashboard-tab-button${isActive ? ' dashboard-tab-button--active' : ''}`}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  if (!isActive) {
+                    clearPackageOutput();
+                    window.history.replaceState(
+                      null,
+                      '',
+                      workflowUrl(window.location.href, tab.id)
+                    );
+                  }
+                }}
               >
                 <Icon size={17} />
                 <span>
@@ -213,39 +213,33 @@ export function Dashboard() {
       </aside>
 
       <div className="dashboard-main" aria-label={`${activeWorkflow.label} workspace`}>
-        {isProvidersLoading && activeTab === 'providers' ? (
-          <TabFallback />
-        ) : providersError && activeTab === 'providers' ? (
-          <div className="dashboard-loading-panel dashboard-loading-panel--error" role="alert">
-            <p>Provider catalog unavailable: {providersError}</p>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setProvidersError(null);
-                setProviderRetryKey((value) => value + 1);
-              }}
-            >
-              Retry provider load
-            </button>
-          </div>
-        ) : (
-          <div className="fade-in">
-            {activeTab === 'overview' && <OverviewTab setOutput={setOutput} />}
-            {activeTab === 'providers' && <ProvidersTab providers={providers} />}
-            {activeTab === 'oracle' && <OracleTab providers={providers} setOutput={setOutput} />}
-            {activeTab === 'compute' && <ComputeTab setOutput={setOutput} />}
-            {activeTab === 'studio' && <StarterStudio embedded />}
-            {activeTab === 'devhub' && <DeveloperHub />}
-          </div>
-        )}
+        <div className="fade-in">
+          {activeTab === 'overview' && <OverviewTab network={network} setOutput={setOutput} />}
+          {activeTab === 'providers' && <ProvidersTab network={network} />}
+          {activeTab === 'oracle' && (
+            <OracleTab
+              {...readiness}
+              setOutput={setOutput}
+              clearPackageOutput={clearPackageOutput}
+            />
+          )}
+          {activeTab === 'compute' && (
+            <ComputeTab
+              {...readiness}
+              setOutput={setOutput}
+              clearPackageOutput={clearPackageOutput}
+            />
+          )}
+          {activeTab === 'studio' && <StarterStudio embedded workspace={readiness} />}
+          {activeTab === 'devhub' && <DeveloperHub network={network} />}
+        </div>
       </div>
 
       <aside className="dashboard-right-rail" aria-label="Run status and output">
         <section className="dashboard-rail-card">
           <div className="dashboard-rail-title">
             <CheckCircle2 size={15} />
-            Request Preview
+            Workspace
           </div>
           <div className="dashboard-summary-list">
             <div>
@@ -253,18 +247,14 @@ export function Dashboard() {
               <strong>{activeWorkflow.label}</strong>
             </div>
             <div>
-              <span>Provider catalog</span>
-              <strong>
-                {providersError
-                  ? 'Needs retry'
-                  : providers.length
-                    ? `${providers.length} loaded`
-                    : 'On demand'}
-              </strong>
+              <span>Network</span>
+              <strong>{network === 'mainnet' ? 'Neo N3 Mainnet' : 'Neo N3 Testnet'}</strong>
             </div>
             <div>
-              <span>Submit path</span>
-              <strong>NEP-21 wallet ready</strong>
+              <span>Oracle status</span>
+              <strong>
+                {oracleWorkflow ? readiness.oracleStateStatus.label : 'Check in Oracle Requests'}
+              </strong>
             </div>
           </div>
         </section>

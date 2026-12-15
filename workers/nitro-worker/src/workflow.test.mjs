@@ -268,7 +268,10 @@ test('workflow: POST /feeds/price returns price quote from provider', async () =
   const res = await post('/feeds/price', { symbol: 'NEO-USD', provider: 'twelvedata' });
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.ok(body.price || body.quotes || body.error === undefined);
+  assert.equal(body.pair, 'TWELVEDATA:NEO-USD');
+  assert.equal(body.provider, 'twelvedata');
+  assert.equal(body.price, '42.5');
+  assert.ok(body.signature && body.verification.output_hash === body.attestation_hash);
 });
 
 // ===========================================================================
@@ -287,8 +290,13 @@ test('workflow: POST /feeds/price/NEO-USD resolves via regex pattern route', asy
   };
   process.env.TWELVEDATA_API_KEY = 'test-key';
 
-  const res = await post('/feeds/price/NEO-USD', {});
+  const res = await post('/feeds/price/NEO-USD', { provider: 'twelvedata' });
   assert.equal(res.status, 200);
+  const quote = await res.json();
+  assert.equal(quote.provider, 'twelvedata');
+  assert.equal(quote.pair, 'TWELVEDATA:NEO-USD');
+  assert.ok(quote.signature && quote.signature === quote.verification.signature);
+  assert.equal(quote.quotes, undefined);
 });
 
 // ===========================================================================
@@ -409,19 +417,68 @@ test('workflow: POST /compute/execute returns a stable result envelope for workf
 // WORKFLOW 14: Compute Jobs
 // ===========================================================================
 
-test('workflow: POST /compute/jobs returns job list', async () => {
-  const res = await post('/compute/jobs');
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.ok(Array.isArray(body.jobs));
+const tracking = { 'x-morpheus-job-scope': '5a'.repeat(32) };
+
+test('workflow: POST /compute/jobs lists only the scoped execution and no private output', async () => {
+  const payload = {
+    request_id: 'test-job-123',
+    function: 'hash.sha256',
+    input: { data: 'private-sample' },
+  };
+  assert.equal((await post('/compute/execute', payload)).status, 200);
+  const unknown = await post('/compute/jobs/test-job-123', {}, tracking);
+  assert.equal(unknown.status, 404);
+  assert.equal((await unknown.json()).status, 'not_found');
+  const done = await post('/compute/execute', payload, tracking);
+  assert.equal(done.status, 200);
+  const response = await done.json();
+  assert.equal(response.result.digest.length, 64);
+  assert.equal((await post('/compute/execute', payload, tracking)).status, 409);
+  const list = await post('/compute/jobs', {}, tracking);
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get('cache-control'), 'no-store');
+  const { jobs } = await list.json();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].id, 'test-job-123');
+  assert.equal(jobs[0].status, 'completed');
+  const detail = await post('/testnet/compute/jobs/test-job-123', {}, tracking);
+  assert.equal(detail.status, 200);
+  assert.deepEqual(await detail.json(), { ...jobs[0], result: null, mode: 'morpheus-compute' });
+  assert.deepEqual(Object.keys(jobs[0]).sort(), [
+    'finished_at_ms',
+    'id',
+    'started_at_ms',
+    'status',
+  ]);
+  assert.equal((await post('/mainnet/compute/jobs/test-job-123', {}, tracking)).status, 404);
+  assert.equal(
+    (await post('/compute/jobs/test-job-123', {}, { 'x-morpheus-job-scope': '5b'.repeat(32) }))
+      .status,
+    404
+  );
 });
 
-test('workflow: POST /compute/jobs/test-id returns job detail via regex route', async () => {
-  const res = await post('/compute/jobs/test-job-123');
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.id, 'test-job-123');
-  assert.equal(body.status, 'completed');
+test('workflow: POST /compute/jobs rejects implicit scopes and reports execution failures', async () => {
+  assert.equal((await post('/compute/jobs')).status, 400);
+  assert.equal((await post('/compute/jobs?scope=ignored')).status, 400);
+  assert.equal(
+    (await post('/compute/jobs', {}, { ...tracking, authorization: 'Bearer other' })).status,
+    401
+  );
+  assert.equal((await post('/compute/jobs', {}, { 'x-morpheus-job-scope': 'short' })).status, 400);
+  assert.equal((await post('/mainnet/compute/jobs', { network: 'testnet' }, tracking)).status, 400);
+  assert.equal(
+    (await post('/compute/execute', { request_id: 'bad', function: 'does-not-exist' }, tracking))
+      .status,
+    400
+  );
+  const failed = await post('/compute/jobs/bad', {}, tracking);
+  assert.equal(failed.status, 200);
+  const body = await failed.json();
+  assert.equal(body.status, 'failed');
+  assert.equal(body.result, null);
+  assert.equal(body.error, undefined);
+  assert.equal((await post('/compute/jobs/never-submitted', {}, tracking)).status, 404);
 });
 
 // ===========================================================================
@@ -670,7 +727,7 @@ test('workflow: all authenticated routes return JSON with correct content-type',
     { path: '/vrf/random', method: 'POST', body: {} },
     { path: '/feeds/catalog', method: 'POST' },
     { path: '/compute/functions', method: 'POST' },
-    { path: '/compute/jobs', method: 'POST' },
+    { path: '/compute/jobs', method: 'POST', headers: tracking },
     { path: '/neodid/providers', method: 'POST' },
     { path: '/oracle/public-key', method: 'POST', body: {} },
   ];
@@ -681,7 +738,7 @@ test('workflow: all authenticated routes return JSON with correct content-type',
         ? new Request(`http://local${route.path}`, { headers: authHeaders() })
         : new Request(`http://local${route.path}`, {
             method: 'POST',
-            headers: authHeaders(),
+            headers: { ...authHeaders(), ...route.headers },
             body: route.body ? JSON.stringify(route.body) : '{}',
           });
     const res = await handler(req);
@@ -747,4 +804,27 @@ test('workflow: every capability registered in the registry resolves and handles
 
   // Verify feature count matches capabilities
   assert.equal(features.length, 30, 'should have 30 registered capabilities');
+});
+
+test('workflow: price readers reject conflicting selectors, resource overrides and empty quotes', async () => {
+  const { __resetProviderRuntimeCachesForTests: reset } = await import('./oracle/providers.js');
+  reset();
+  let calls = 0;
+  global.fetch = async () => {
+    calls++;
+    return Response.json({ price: '0' });
+  };
+  for (const [path, payload] of [
+    ['/mainnet/feeds/price', { network: 'testnet' }],
+    ['/feeds/price/NEO-USD', { symbol: 'BTC-USD' }],
+    ['/feeds/price', { provider_params: { url: 'http://local' } }],
+    ['/feeds/price', { provider: 'unknown' }],
+    ['/feeds/price', { script: 'test' }],
+  ])
+    assert.equal((await post(path, payload)).status, 400);
+  assert.equal(calls, 0);
+  const failed = await post('/feeds/price', { providers: ['twelvedata'] });
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).error, 'no price quote available');
+  reset();
 });

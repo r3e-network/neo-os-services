@@ -367,6 +367,11 @@ test('the_delivery_rpc_stand_in_only_names_the_shipped_sql_functions', () => {
   assert.match(reserve.sql, /public\.morpheus_delivery_sponsor_reserve\(/);
   assert.match(reserve.sql, /service_role/);
 
+  const scope = { p_network: 'testnet', p_account: '0x22', p_owner: 'worker', p_lease_ms: 60000 };
+  const bound = deliveryRpcSql('morpheus_delivery_sponsor_claim', { ...scope, p_job: 'reserved' });
+  assert.ok(bound.sql.includes("public.morpheus_delivery_sponsor_claim('testnet','0x22','reserved','worker',60000)"));
+  assert.throws(() => deliveryRpcSql('sponsor_claim', scope), /missing argument p_job/);
+
   const claim = deliveryRpcSql('claim', {
     p_network: 'testnet',
     p_chain: 'neo_n3',

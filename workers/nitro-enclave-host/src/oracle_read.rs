@@ -584,6 +584,25 @@ fn perform_fetch(
     })
 }
 
+/// Resolve a registry-built, fixed-provider request without executing caller
+/// programs or signing the discarded generic Oracle response. The caller only
+/// signs the final normalized quote. Reuse provider caches and circuit breakers.
+pub(crate) fn read_price_source(
+    state: &AppState,
+    env: EnvReader<'_>,
+    payload: &Json,
+) -> Result<(Json, Json), String> {
+    let transport = |req: &HttpRequest| state.oracle_io.fetch(req);
+    let fetched = perform_fetch(state, env, &transport, payload, &placeholder_key())
+        .map_err(|_| "price source unavailable".to_string())?;
+    if !(200..300).contains(&fetched.upstream_status)
+        || fetched.provider.as_deref() != payload.get("provider").and_then(Json::as_str)
+    {
+        return Err("price source did not match the request".to_string());
+    }
+    Ok((fetched.data, fetched.upstream_headers))
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/oracle_read.rs"]
 mod tests;

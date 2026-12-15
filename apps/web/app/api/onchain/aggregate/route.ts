@@ -1,18 +1,27 @@
+import { feedCacheSeconds } from '@/lib/feed-freshness';
 import { z } from 'zod';
 
 import { isKnownNetworkKey } from '@/lib/networks';
-import { fetchOnchainState } from '@/lib/onchain-state';
+import {
+  fetchFeedState,
+  fetchOracleState,
+  fetchOnchainSnapshot,
+  pageOnchainState,
+  type OnchainFeedRecord,
+} from '@/lib/onchain-state';
+import { serveRuntimeRequest } from '@/lib/runtime-request';
 import { buildRuntimeStatusSnapshotForNetwork } from '@/lib/runtime-status';
 import { toCanonicalFeedSymbol } from '@/lib/feed-defaults';
 import { DEFAULT_PAIRS } from '@/lib/onchain-data';
 import { BUILTIN_PROVIDER_CATALOG } from '@/lib/provider-catalog';
 import { getDashboardNetworkConfig } from '@/components/dashboard/networkSelection';
-import type { OnchainRecord } from '@/lib/dashboard-types';
+import { feedIndex, feedRecordAge, validQuote } from '@/lib/feed-records';
 
 /**
  * Input validation schema for the dashboard aggregate endpoint.
  *
  * - network: optional mainnet/testnet selector
+ * - view=monitor: independently available fee and feed snapshots, without the record list
  * - pairs: optional comma-separated list of feed symbols
  * - limit: optional on-chain record limit (1-200, default 50)
  */
@@ -26,56 +35,117 @@ const aggregateQuerySchema = z.object({
     .transform((value) =>
       value
         .split(',')
-        .map((symbol) => toCanonicalFeedSymbol(symbol))
+        .map((symbol) => symbol.trim())
         .filter(Boolean)
+        .map(toCanonicalFeedSymbol)
     )
+    .refine((pairs) => pairs.every(Boolean), 'Expected a symbol after the provider prefix')
+    .transform((pairs) => [...new Set(pairs)])
     .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-function normalizePairKey(symbol: string): string {
-  return toCanonicalFeedSymbol(symbol).toUpperCase();
-}
-
-function buildQuoteMap(
-  onchainState: Awaited<ReturnType<typeof fetchOnchainState>>,
-  requestedPairs: string[]
-): Record<string, unknown> {
-  const records = onchainState?.neo_n3?.datafeed?.records || [];
-  const recordByPair = new Map<string, OnchainRecord>();
-  for (const record of records) {
-    const key = normalizePairKey(record.pair);
-    if (!recordByPair.has(key)) {
-      recordByPair.set(key, record as OnchainRecord);
-    }
-  }
-
+function buildQuoteMap(records: OnchainFeedRecord[], requestedPairs: string[], monitor = false) {
+  const recordByPair = feedIndex(records);
+  let cacheSeconds = 15;
   const quotes: Record<string, unknown> = {};
-  for (const pair of requestedPairs) {
-    const key = normalizePairKey(pair);
+  const nowMs = Date.now();
+  // Both the configured list and explicit pairs are canonical and unique.
+  for (const key of requestedPairs) {
     const record = recordByPair.get(key);
-    if (record && Number(record.price_display) > 0) {
+    if (validQuote(record)) {
+      const age = feedRecordAge(record, key, nowMs);
+      cacheSeconds = Math.min(cacheSeconds, feedCacheSeconds(age, nowMs));
       quotes[key] = {
-        pair: key,
-        status: 'ok',
-        source: 'onchain',
-        chain: 'neo_n3',
-        price: Number(record.price_display),
-        price_units: record.price_units,
+        pair: monitor ? undefined : key,
+        status: age.stale ? 'stale' : 'ok',
+        age_seconds: age.age_seconds,
+        stale_after_seconds: age.stale_after_seconds,
+        market_closed: age.market_closed,
+        source: monitor ? undefined : 'onchain',
+        chain: monitor ? undefined : 'neo_n3',
+        price: age.stale ? null : Number(record.price_display),
+        price_units: monitor ? undefined : record.price_units,
         price_display: record.price_display,
-        timestamp: Number(record.timestamp),
+        timestamp: monitor ? undefined : Number(record.timestamp),
         timestamp_iso: record.timestamp_iso,
       };
     } else {
       quotes[key] = {
-        pair: key,
+        pair: monitor ? undefined : key,
         status: 'unavailable',
-        source: 'onchain',
+        source: monitor ? undefined : 'onchain',
         price: null,
       };
     }
   }
-  return quotes;
+  const ttl = Math.min(5, cacheSeconds);
+  const extra = cacheSeconds - ttl;
+  const cacheControl = !ttl
+    ? 'no-store'
+    : `public, s-maxage=${ttl}` + (extra ? `, stale-while-revalidate=${extra}` : '');
+  return { quotes, cacheControl, generated_at: new Date(nowMs).toISOString() };
+}
+
+// Fee and feed records can come from different snapshots. Keep their
+// observation times and availability separate; neither needs the other
+// five registry reads performed by the full endpoint.
+async function monitorResponse(
+  network: string | undefined,
+  pairs: string[],
+  requestId: string,
+  signal: AbortSignal
+) {
+  const [fees, feeds, status] = await Promise.all([
+    fetchOracleState(network, signal),
+    fetchFeedState(network, signal),
+    buildRuntimeStatusSnapshotForNetwork(network, signal),
+  ]);
+  if (fees.network !== feeds.network) throw new Error('Inconsistent monitor networks');
+  const oracle = fees.neo_n3.oracle;
+  const datafeed = feeds.neo_n3.datafeed;
+  const partial = !oracle || !datafeed;
+  const { quotes, cacheControl, generated_at } = buildQuoteMap(
+    datafeed?.records ?? [],
+    pairs,
+    true
+  );
+  const { runtime, catalog, checkedAt } = status;
+  const body = {
+    generated_at,
+    onchainState: {
+      network: feeds.network,
+      partial,
+      neo_n3: {
+        oracle: oracle && { ...oracle, observed_at: fees.generated_at },
+        datafeed: datafeed && {
+          contract: datafeed.contract,
+          domain: datafeed.domain,
+          pair_count: datafeed.pair_count,
+          observed_at: feeds.generated_at,
+        },
+        error: !oracle && !datafeed ? 'On-chain state unavailable' : null,
+      },
+    },
+    runtimeStatus: {
+      checkedAt,
+      runtime,
+      catalog: {
+        topology: {
+          executionPlane: catalog.topology.executionPlane,
+          riskPlane: catalog.topology.riskPlane,
+        },
+        automation: { triggerKinds: catalog.automation.triggerKinds },
+      },
+    },
+    quotes,
+  };
+  return Response.json(body, {
+    headers: {
+      'cache-control': partial || runtime.status !== 'operational' ? 'no-store' : cacheControl,
+      'x-request-id': requestId,
+    },
+  });
 }
 
 function generateRequestId(): string {
@@ -93,7 +163,11 @@ function generateRequestId(): string {
  * headers let Vercel/Next.js collapse concurrent dashboard polls while keeping
  * data fresh enough for monitoring.
  */
-export async function GET(request: Request) {
+export function GET(request: Request) {
+  return serveRuntimeRequest(request, () => aggregate(request));
+}
+
+async function aggregate(request: Request) {
   const requestId = generateRequestId();
   const url = new URL(request.url);
 
@@ -138,28 +212,34 @@ export async function GET(request: Request) {
   const requestedPairs = pairs && pairs.length > 0 ? pairs : DEFAULT_PAIRS;
 
   try {
-    const [onchainState, runtimeStatus, providers, networkConfig] = await Promise.all([
-      fetchOnchainState(limit, network),
-      buildRuntimeStatusSnapshotForNetwork(network),
-      Promise.resolve(BUILTIN_PROVIDER_CATALOG),
-      Promise.resolve(getDashboardNetworkConfig(network)),
+    if (url.searchParams.get('view') === 'monitor') {
+      return await monitorResponse(network, requestedPairs, requestId, request.signal);
+    }
+    const [onchainState, runtimeStatus] = await Promise.all([
+      fetchOnchainSnapshot(network, request.signal),
+      buildRuntimeStatusSnapshotForNetwork(network, request.signal),
     ]);
-
-    const quotes = buildQuoteMap(onchainState, requestedPairs);
+    const { quotes, cacheControl, generated_at } = buildQuoteMap(
+      onchainState.neo_n3.datafeed?.records ?? [],
+      requestedPairs
+    );
 
     const body = {
-      onchainState,
+      onchainState: pageOnchainState(onchainState, limit),
       runtimeStatus,
       quotes,
-      providers,
-      networkConfig,
-      generated_at: new Date().toISOString(),
+      providers: BUILTIN_PROVIDER_CATALOG,
+      networkConfig: getDashboardNetworkConfig(network),
+      generated_at,
     };
 
     return Response.json(body, {
       status: 200,
       headers: {
-        'cache-control': 'public, s-maxage=5, stale-while-revalidate=10',
+        'cache-control':
+          onchainState.neo_n3.error || runtimeStatus?.runtime?.status !== 'operational'
+            ? 'no-store'
+            : cacheControl,
         'x-request-id': requestId,
       },
     });

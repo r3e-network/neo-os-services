@@ -58,3 +58,36 @@ Secrets (any var whose name contains `WIF`, `PRIVATE_KEY`, `SECRET`, `TOKEN`,
   `morpheus_relayer_last_fulfill_latency_ms` — queue-age / latency gauges (F2).
 - `morpheus_relayer_failures_total{chain,module,operation}` — labeled failure counter (F5); flat totals retained.
 - `morpheus_relayer_log_sink_dropped_total` — BetterStack log-sink drops (F7).
+
+## N3 indexed notifications
+
+With `MORPHEUS_RELAYER_NEO_N3_SCAN_MODE=n3index_notifications`, point
+`MORPHEUS_RELAYER_NEO_N3_INDEXER_URL` at a REST endpoint supporting
+`block_index=in.(...)`, exact counts and offsets beyond the first 2,000 rows.
+The indexer state projection must return a single row with `network` and
+`last_indexed_block`. Height zero denotes genesis. Preserve the optional
+`X-Read-Evidence` response header when proxying Fura. The JS worker retries
+the same interval on the next discovery tick if a page is marked stale, its
+evidence does not cover the requested heights, or a partial HTTP 206 reply
+has no range. A committed interval can be scanned when the independent
+chain head is unavailable. Plain PostgREST responses without the Fura
+header remain supported when the notification view includes the execution's
+`vm_state`. Check this column before switching to a custom PostgREST endpoint.
+A raw table missing this field cannot confirm executions. For partial 206
+responses, return a numeric total in Content-Range.
+
+Only HALT can yield requests. FAULT notifications count towards pagination
+but are skipped. A missing or unknown execution state holds the checkpoint
+for retry. In block cursor mode the RPC must return the requested block
+index and transaction log ID. A missing block or log is retried before the
+worker can treat that interval as scanned.
+
+Each interval uses up to 200 heights. The JavaScript worker requests 500
+rows per page under one 30-second scan deadline. Preserve Content-Range
+through any proxy. An endpoint that caps a result at 2,000 without reporting
+a total can leave the scan pending.
+
+Deploy the indexer paging update first. On discovery errors check the
+discovery_failures_total metric and the last_block checkpoint. A successful
+retry must cover the same interval before the checkpoint moves. Earlier
+checkpoints are unchanged by this update. Reconcile historical gaps separately.

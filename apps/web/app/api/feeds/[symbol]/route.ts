@@ -1,10 +1,12 @@
+import { serveRuntimeRequest } from '@/lib/runtime-request';
 import { appConfig } from '@/lib/config';
 import { badRequest } from '@/lib/api-helpers';
 import { isKnownNetworkKey } from '@/lib/networks';
 import { parseJsonObjectParam } from '@/lib/provider-configs';
-import { fetchOnchainState } from '@/lib/onchain-state';
+import { fetchFeedState } from '@/lib/onchain-state';
+import { feedIndex, feedRecordAge, validQuote } from '@/lib/feed-records';
 import { toCanonicalFeedSymbol } from '@/lib/feed-defaults';
-import { classifyFeedAge, type FeedAgeClassification } from '@/lib/feed-freshness';
+import { feedCacheSeconds, type FeedAgeClassification } from '@/lib/feed-freshness';
 
 // Re-homed (2026-06): the live price comes from the on-chain MorpheusDataFeed (the
 // same contract the box updates), read trustlessly via the shared multi-RPC reader,
@@ -91,7 +93,11 @@ function feedStaleResponse(
   );
 }
 
-export async function GET(request: Request, context: { params: Promise<{ symbol: string }> }) {
+export function GET(request: Request, context: { params: Promise<{ symbol: string }> }) {
+  return serveRuntimeRequest(request, () => handleGet(request, context));
+}
+
+async function handleGet(request: Request, context: { params: Promise<{ symbol: string }> }) {
   const { symbol } = await context.params;
   const url = new URL(request.url);
 
@@ -112,23 +118,26 @@ export async function GET(request: Request, context: { params: Promise<{ symbol:
   }
 
   const provider = url.searchParams.get('provider') || appConfig.feedProvider || null;
-  const canonical = toCanonicalFeedSymbol(symbol).toUpperCase();
+  const canonical = toCanonicalFeedSymbol(symbol);
+  if (!canonical) return badRequest('Expected a feed symbol.', 400, 'INVALID_FEED_SYMBOL');
 
   try {
-    const state = await fetchOnchainState(200, network);
+    const state = await fetchFeedState(network, request.signal);
     if (state?.neo_n3?.error || !state?.neo_n3?.datafeed) {
       return feedUnavailableResponse(symbol, provider, 503);
     }
     const records = state.neo_n3.datafeed.records || [];
-    const record = records.find((entry) => trimUpper(entry.pair) === canonical);
-    if (!record || Number(record.price_display) <= 0) {
+    const record = feedIndex(records).get(canonical);
+    if (!validQuote(record)) {
       return feedUnavailableResponse(symbol, provider, 404);
     }
 
     // Freshness is a serving-path concern, not just a monitoring one: the box
     // monitor can be down, unenabled or unwatched, and the answer this route
     // gives must still be safe on its own.
-    const age = classifyFeedAge(record.timestamp, { pair: record.pair });
+    const nowMs = Date.now();
+    const age = feedRecordAge(record, canonical, nowMs);
+    const maxAge = Math.min(15, feedCacheSeconds(age, nowMs));
     if (age.stale) {
       return feedStaleResponse(symbol, provider, record, age, state.neo_n3.datafeed.contract);
     }
@@ -156,7 +165,7 @@ export async function GET(request: Request, context: { params: Promise<{ symbol:
       },
       {
         headers: {
-          'cache-control': 'public, max-age=15',
+          'cache-control': maxAge ? `public, max-age=${maxAge}` : 'no-store',
           'x-morpheus-feed-age-seconds': String(age.age_seconds ?? ''),
           'x-morpheus-feed-stale': '0',
         },
@@ -165,8 +174,4 @@ export async function GET(request: Request, context: { params: Promise<{ symbol:
   } catch {
     return feedUnavailableResponse(symbol, provider, 503);
   }
-}
-
-function trimUpper(value: unknown) {
-  return (typeof value === 'string' ? value.trim() : '').toUpperCase();
 }

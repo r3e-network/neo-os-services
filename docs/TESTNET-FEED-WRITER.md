@@ -14,25 +14,75 @@ The deployed Neo N3 TestNet `MorpheusDataFeed`
 and **not** `updateFeeds`. The host batch pusher and enclave `/feed/sign`
 default remain `updateFeeds` for mainnet `0x03013f49…`.
 
-This checkout adds a **testnet-only** write mode that serializes a bounded
-sequence of individual `updateFeed` calls through the **existing** enclave
-signer / host rebuild / `sendrawtransaction` interface. The **mainnet** path
-stays batch `updateFeeds`. Neither mode treats a mempool hash as success:
-after broadcast the host persists the signed identity/hash, then a bounded
-`getapplicationlog` poll must observe `HALT` before `confirmed` / `ok`.
-`submitted`, `pending`, confirmation `timeout`, `FAULT`, rejection, and
-intentional `skipped` stay distinct; overall status is fail-closed.
+**Current Rust path.** `workers/neo-os-relayer/src/feed_sync.rs` checks
+network magic and the writer ABI. TestNet requires the exact singular
+`updateFeed` method. Mainnet requires batch `updateFeeds` and can also
+expose the legacy singular method. The Rust host checks the network and
+operation independently in `workers/nitro-enclave-host/src/feed_sign.rs`.
+An ABI match alone cannot establish that a writer is running.
 
-Mainnet and any unknown network refuse a silent downgrade from batch to
-per-pair.
+**One TestNet pair per Rust delivery.** For a singular ABI and multiple
+configured symbols the relayer requests `pair_selection=oldest_due` on
+each fee pass. The host fetches the distinct symbols together. It applies
+the existing price and heartbeat checks, then signs one eligible pair with
+the oldest confirmed timestamp. Unseen pairs sort first and equal times
+follow configuration order. Other eligible symbols appear under
+`skipped` with reason `deferred_single_write`. The next interval evaluates
+them again. An empty eligible set returns `no-update`. The relayer checks
+that the selected symbol was requested before simulating the plan.
 
-**Status of the enclave half (2026-09-23).** The enclave `/feed/sign` lane
-this mode was written against is the Node `deploy/nitro/enclave-server.mjs`,
-whose Neo N3 lanes now answer HTTP 410 (`neo_n3_signer_retired`): since S5 no
-process holds a Neo N3 key. The Rust frontier (`workers/nitro-enclave-host`)
-signs only the batch `updateFeeds` transaction through custody; the per-pair
-`updateFeed` mode has no other implementation. That gap is an owner decision
-(round-9 audit 3a), not a port in progress.
+The durable writer keeps one signed identity per job. A pending transaction
+retains its original signed bytes. A subsequent visit looks for the receipt
+before considering any rebroadcast. Only a matching HALT advances that
+pair's baseline. Missing prices and rejected candidates do not take a
+slot. The period and retry budget are unchanged.
+
+**Failed plans.** With migration
+`20261215005000_relayer_delivery_feed_turns.sql`, a fresh TestNet N3 feed
+claim records its pending job under the existing account lock. If the
+previous plan for the same contract never completed, the claim assigns
+`journal.feed_retry_turn`. This covers unsigned failures, abandoned
+leases, proven expiry and finalized FAULT. A successful completion or
+unsigned no-update restores oldest-first selection. It retains the
+failure counter so intermittent successes cannot reset every fallback
+to the first symbol. Claims resuming prepared or signed bytes do not
+consume a turn.
+
+For multi-symbol TestNet requests the relayer supplies the same
+`pair_retry_turn` to each fee pass. Turn 1 prefers the first distinct
+configured symbol, turn 2 the second, wrapping in configuration order.
+Each stable symbol thus has priority once per cycle of failed plans.
+A preferred symbol must still pass the price, deviation and freshness
+checks. Otherwise the oldest eligible candidate wins. This bounds
+selection opportunities, not time to confirmation. An unknown signed
+transaction continues to reserve the lane until resolved. Inspect its
+journal before diagnosing a price gap.
+
+The PostgreSQL change, relayer and host must all be active for retry
+rotation. Without the migration the claim has no turn. Older relayers
+omit the hint and older single-write hosts may ignore it. Both cases
+retain their previous scheduling behavior. No new RPC or caller grant
+is needed. Verify on a disposable instance with
+`scripts/test-relayer-delivery-v2.sh` before adopting a migration.
+
+Older builds or calls without the explicit selection may report
+`updateFeed write mode requires exactly one planned pair`. Check both
+running versions and the actual job log. Mainnet still uses the batch
+method. The bounded per-pair loop in the historical Node path below is
+separate from the Rust scheduler.
+
+The heartbeat uses the previous quote's Unix timestamp in seconds.
+The round ID is a sequence number. With the default settings a flat
+price becomes due after 1,800 seconds. A future timestamp on a flat
+quote is reported as `future_timestamp` because repeating it cannot
+repair the clock. The public price freshness budget and the audit SLO
+are separate from this writer interval.
+
+**Historical Node path (2026-09-23).** The Neo N3 lanes in
+`deploy/nitro/enclave-server.mjs` answer HTTP 410
+(`neo_n3_signer_retired`). The Node pusher's compatibility code describes
+bounded individual TestNet calls and a mainnet batch. Its confirmation
+checks require `HALT` in the application log.
 
 **Rust `neo-os-relayer` is the production writer on every network**, including
 TestNet. The Node `morpheus-feed-pusher-testnet` units in this checkout are a
@@ -41,13 +91,12 @@ disabled compatibility artifact: they have no `[Install]` target, require
 `Before=` both Rust relayer units. They are not a live heal and must not be
 enabled.
 
-**Local implementation is not a live heal.** Prices on TestNet `0x9bea75cf…`
-and mainnet `0x03013f49…` stay stale until the Rust relayer (or, only during
-an explicit rollback, a manually started Node compatibility oneshot) writes
-them. Mainnet recovery still also requires a valid TwelveData subscription/key
-— an expired key makes every pair look missing and no confirmation path can
-invent prices. This checkout does not deploy, does not submit a chain
-transaction, and does not fund a wallet.
+**Checking a stale quote.** The read-only audit reports `writer_abi.status`
+as `supported`, `incompatible` or `unprobed`. It does not verify a running
+deployment. A supported TestNet ABI normally lacks `updateFeeds`. Check
+the actual provider response and relayer delivery records before assigning
+a cause. Confirm recovery from a recent on-chain timestamp for each active
+pair.
 
 ## Design decisions
 
@@ -202,7 +251,8 @@ the Neo X lane as a `ReferenceError`.
 | Field                            | Meaning                                           |
 | -------------------------------- | ------------------------------------------------- |
 | `write_mode` **and** `operation` | both must be `updateFeed` on the host accept path |
-| `symbols`                        | one bare symbol per `updateFeed` call             |
+| `symbols`                        | bare symbols, one signed pair per `updateFeed`    |
+| `pair_selection`                 | Rust TestNet only, `oldest_due` for multiple symbols |
 | `tx_params`                      | pinned `nonce`, `block_count`, fees               |
 
 `write_mode=updateFeed` is accepted only when the bound in-TEE identity

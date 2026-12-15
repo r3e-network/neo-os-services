@@ -10,7 +10,7 @@ use neo_os_core::state::{
 use serde::{Deserialize, Serialize};
 
 use crate::config::RelayerConfig;
-use crate::delivery::{deliver_event, DeliveryReceipt};
+use crate::delivery::{deliver_event, settled_request, DeliveryReceipt};
 use crate::transport::RelayerHttpTransport;
 
 pub fn trim_onchain_error_message(value: &str, max_length: usize) -> String {
@@ -304,13 +304,43 @@ where
             }
         }
         Err(error) if is_already_fulfilled_error(&error) => {
+            // Upstream service and RPC diagnostics are only a hint. Reuse
+            // durable delivery's bound read before consuming this event.
+            let mut evidence = match settled_request(config, chain, event, runtime.transport) {
+                Ok(Some(evidence)) => evidence,
+                Ok(None) => {
+                    return record_delivery_failure(
+                        config,
+                        state,
+                        chain,
+                        event,
+                        now_ms,
+                        "request is still pending after settlement claim".into(),
+                    )
+                }
+                Err(detail) => {
+                    return record_delivery_failure(
+                        config,
+                        state,
+                        chain,
+                        event,
+                        now_ms,
+                        format!("request settlement could not be verified: {detail}"),
+                    )
+                }
+            };
+            // Keep the bound metadata but avoid caching a second copy of the
+            // payload and callback result in the in-memory processed cache.
+            if let Some(record) = evidence.as_object_mut() {
+                record.remove("record");
+            }
             let receipt = DeliveryReceipt {
                 request_id: event_string(event, "requestId"),
                 tx_hash: String::new(),
                 vm_state: "RECONCILED".to_string(),
                 target_chain: chain.to_string(),
-                exception: Some(trim_onchain_error_message(&error, 240)),
-                onchain_state: None,
+                exception: None,
+                onchain_state: Some(evidence),
             };
             record_delivery_success(config, state, chain, event, now_ms, &receipt);
             ProcessEventResult {

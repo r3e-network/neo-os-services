@@ -405,7 +405,9 @@ export function stripFeedProviderPrefix(symbol: string) {
 
 export function toCanonicalFeedSymbol(symbol: string) {
   const normalized = stripFeedProviderPrefix(symbol);
-  if (!normalized) return `${CANONICAL_FEED_PROVIDER_PREFIX}NEO-USD`;
+  // Bare provider prefixes do not identify an asset. A missing key must
+  // never become evidence for a different pair in the on-chain index.
+  if (!normalized) return '';
   return `${CANONICAL_FEED_PROVIDER_PREFIX}${normalized}`;
 }
 
@@ -417,11 +419,7 @@ export const FEED_DESCRIPTORS: Record<string, FeedDescriptor> = Object.fromEntri
 );
 
 export function normalizeFeedSymbol(symbol: string) {
-  return toCanonicalFeedSymbol(
-    String(symbol || '')
-      .trim()
-      .toUpperCase()
-  );
+  return toCanonicalFeedSymbol(symbol);
 }
 
 export function getFeedDisplaySymbol(symbol: string) {

@@ -271,9 +271,27 @@ fn run(
 
         Target::ComputeExecute => {
             let (payload, _slot) = admit!(state, headers, Target::ComputeExecute, body);
-            Ok(DispatchOutcome::ok(
-                crate::compute_execute::handle_compute_execute(state, &payload)?,
-            ))
+            Ok(DispatchOutcome::ok(crate::compute_jobs::execute(
+                state, headers, &url, &payload,
+            )?))
+        }
+
+        target @ (Target::FeedsPrice | Target::FeedsPriceSymbol) => {
+            let symbol = if target == Target::FeedsPriceSymbol {
+                path.rsplit('/').next()
+            } else {
+                None
+            };
+            let (payload, _slot) = admit!(state, headers, target, body);
+            crate::oracle_feed::handle_price_read(state, headers, &url, payload, symbol)
+        }
+        Target::ComputeJobs => {
+            let (payload, _slot) = admit!(state, headers, Target::ComputeJobs, body);
+            crate::compute_jobs::read(state, headers, &url, &payload, None)
+        }
+        Target::ComputeJob => {
+            let (payload, _slot) = admit!(state, headers, Target::ComputeJob, body);
+            crate::compute_jobs::read(state, headers, &url, &payload, path.rsplit('/').next())
         }
 
         Target::NeoDidBind => {
@@ -374,6 +392,14 @@ fn run(
         Target::OracleMessageReveal => {
             let (payload, _slot) = admit!(state, headers, Target::OracleMessageReveal, body);
             crate::oracle_read::handle_oracle_message_reveal(state, &payload)
+        }
+
+        Target::OracleHeartbeat => {
+            let (_payload, _slot) = admit!(state, headers, Target::OracleHeartbeat, body);
+            let snapshot =
+                crate::oracle_heartbeat::snapshot(&state.oracle_runtime, state.oracle_io.now_ms())
+                    .ok_or_else(|| http_error(503, "oracle provider health unavailable"))?;
+            Ok(DispatchOutcome::ok(snapshot))
         }
 
         Target::OraclePublicKey => {

@@ -393,6 +393,7 @@ function applyDeliveryMigrations() {
     '20260908040427_relayer_delivery_v2.sql',
     '20260920102300_relayer_delivery_completion_identity.sql',
     '20261012120000_relayer_delivery_sponsor.sql',
+    '20261215010000_relayer_delivery_sponsor_claim.sql',
   ];
   for (const name of migrations) {
     const path = join(REPO_ROOT, 'db', 'services', 'migrations', name);

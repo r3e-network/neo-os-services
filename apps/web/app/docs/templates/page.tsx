@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { ClipboardList, ArrowRight, Shield, Cpu, Terminal } from 'lucide-react';
 import { CodeBlock } from '@/components/ui/CodeBlock';
-import { NETWORKS } from '@/lib/onchain-data';
+import {
+  getNetworkPageConfig,
+  type NetworkPageProps,
+} from '@/components/dashboard/networkSelection';
 
 const oracleTemplates = [
   {
@@ -86,8 +89,9 @@ const computeTemplates = [
   },
 ];
 
-export default function DocsTemplates() {
-  const universalConsumer = NETWORKS.neo_n3.exampleConsumer || NETWORKS.neo_n3.callbackConsumer;
+export default async function DocsTemplates(props: NetworkPageProps) {
+  const network = await getNetworkPageConfig(props);
+  const universalConsumer = network.callbackConsumer;
 
   return (
     <div className="fade-in">
@@ -142,14 +146,14 @@ export default function DocsTemplates() {
               letterSpacing: 0,
             }}
           >
-            Zero-Code {NETWORKS.neo_n3.environmentLabel} Test
+            Zero-Code {network.label} Test
           </h3>
         </div>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '0.75rem' }}>
-          You can test Morpheus on {NETWORKS.neo_n3.name} without deploying your own contract first.
+          You can test Morpheus on {network.name} without deploying your own contract first.
         </p>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '0.75rem' }}>
-          Oracle contract: <code>{NETWORKS.neo_n3.oracle}</code>
+          Oracle contract: <code>{network.oracleContract}</code>
         </p>
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: '0.75rem' }}>
           Optional universal callback adapter: <code>{universalConsumer}</code>
@@ -157,8 +161,10 @@ export default function DocsTemplates() {
         <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 0 }}>
           The shared kernel inbox is canonical. If you still want an external adapter for testing,
           call <code>request(requestType, payload, callbackContract, callbackMethod)</code> with
-          callback target <code>{universalConsumer}</code>, callback method{' '}
-          <code>onOracleResult</code>, and attach exactly <code>0.01 GAS</code>.
+          callback target <code>{universalConsumer}</code> and method <code>onOracleResult</code>.
+          Before calling, check the current fee in the{' '}
+          <Link href={`/explorer?network=${network.networkKey}`}>Workbench</Link> and make sure the
+          prepaid Oracle credit covers it.
         </p>
       </div>
 
@@ -215,7 +221,7 @@ export default function DocsTemplates() {
       <h2>3. Best Next Steps</h2>
       <div className="grid grid-2" style={{ gap: '1.5rem', marginTop: '2rem' }}>
         <Link
-          href="/docs/studio"
+          href={`/docs/studio?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none' }}
         >
@@ -238,7 +244,7 @@ export default function DocsTemplates() {
           </p>
         </Link>
         <Link
-          href="/docs/use-cases"
+          href={`/docs/use-cases?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none' }}
         >
@@ -261,7 +267,7 @@ export default function DocsTemplates() {
           </p>
         </Link>
         <Link
-          href="/docs/quickstart"
+          href={`/docs/quickstart?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none' }}
         >
@@ -280,7 +286,7 @@ export default function DocsTemplates() {
             }}
           >
             Follow the end-to-end Oracle request flow, fee rule, callback target, and readback
-            process on {NETWORKS.neo_n3.name}.
+            process on {network.name}.
           </p>
         </Link>
       </div>

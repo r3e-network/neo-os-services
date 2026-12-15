@@ -24,6 +24,7 @@ import {
   buildProviderRequest,
   fetchProviderJSON,
   inferProviderIdFromPairSymbol,
+  listBuiltinProviders,
   resolveProviderPayload,
 } from './providers.js';
 import {
@@ -32,6 +33,7 @@ import {
   getFeedDisplaySymbol,
   normalizeFeedPairSymbol,
   getFeedProvidersForPair,
+  getFeedPairConfig,
   getFeedPriceMultiplier,
   getFeedPriceTransform,
   getFeedStoragePair,
@@ -359,7 +361,7 @@ function scheduleOracleFeedBackgroundTask(payload = {}) {
   return task;
 }
 
-async function resolveQuoteForProvider(symbol, options, provider) {
+async function resolveQuoteForProvider(symbol, options, provider, readOnly = false) {
   const providerPayload = applyFeedProviderDefaults(symbol, provider, {
     ...options,
     provider,
@@ -398,6 +400,9 @@ async function resolveQuoteForProvider(symbol, options, provider) {
     transform: priceTransform,
     multiplier: priceMultiplier,
   });
+
+  if (readOnly && !(Number.isFinite(Number(price)) && Number(price) > 0))
+    throw new Error('invalid price');
 
   // Use the upstream provider's timestamp rather than local clock, so the
   // recorded observation time reflects the data source, not worker processing.
@@ -438,7 +443,7 @@ export async function fetchPriceQuote(symbol, options = {}) {
   return resolveQuoteForProvider(symbol, options, providers[0]);
 }
 
-export async function fetchPriceQuotes(symbol, options = {}) {
+export async function fetchPriceQuotes(symbol, options = {}, readOnly = false) {
   const providers = resolveRequestedProviders(symbol, options);
   if (providers.length === 0) throw new Error(`no providers configured for ${symbol}`);
   const normalizedPair = normalizePairSymbol(symbol);
@@ -452,7 +457,7 @@ export async function fetchPriceQuotes(symbol, options = {}) {
   // quotes/errors ordering and the downstream aggregateQuotes output match the prior
   // serial behavior exactly — only the wall-clock latency changes.
   const settled = await Promise.allSettled(
-    providers.map((provider) => resolveQuoteForProvider(symbol, options, provider))
+    providers.map((provider) => resolveQuoteForProvider(symbol, options, provider, readOnly))
   );
 
   const quotes = [];
@@ -497,14 +502,55 @@ export async function fetchPriceQuotes(symbol, options = {}) {
   };
 }
 
+const PRICE_OPTIONS = new Set([
+  'symbol',
+  'provider',
+  'source',
+  'providers',
+  'provider_list',
+  'aggregation_method',
+  'network',
+  'morpheus_network',
+  'runtime_network',
+  'environment',
+  'request_id',
+]);
 export async function handleFeedsPrice(symbol, options = {}) {
+  if (
+    typeof symbol !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(?::[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/.test(symbol) ||
+    !getFeedPairConfig(normalizePairSymbol(symbol))
+  )
+    return json(400, { error: 'invalid or unknown feed pair' });
+  if (Object.keys(options).some((key) => !PRICE_OPTIONS.has(key)))
+    return json(400, { error: 'unsupported price option' });
+  const inferred = inferProviderIdFromPairSymbol(symbol);
+  if (symbol.includes(':') && !inferred) return json(400, { error: 'invalid provider prefix' });
+  const explicit = trimString(options.provider || options.source || '').toLowerCase();
+  const single = Boolean(inferred || (explicit && explicit !== 'all'));
+  const network = resolveFeedNetwork(options);
+  const providers = resolveRequestedProviders(symbol, options);
+  if (single) providers.splice(1);
+  if (
+    !providers.length ||
+    !providers.every((id) => listBuiltinProviders().some((row) => row.id === id))
+  )
+    return json(400, { error: 'unknown or unavailable price provider' });
   try {
-    const explicitProvider = trimString(options.provider || options.source || '').toLowerCase();
-    const inferredProvider = trimString(inferProviderIdFromPairSymbol(symbol)).toLowerCase();
-    if ((explicitProvider && explicitProvider !== 'all') || inferredProvider) {
-      return json(200, await fetchPriceQuote(symbol, options));
-    }
-    const result = await fetchPriceQuotes(symbol, options);
+    // Never pass caller-controlled URLs, scripts or provider configuration to
+    // the signed quote builder. Only the catalog chooses transport parameters.
+    if (single)
+      return json(200, await resolveQuoteForProvider(symbol, { network }, providers[0], true));
+    const result = await fetchPriceQuotes(
+      symbol,
+      { network, providers, aggregation_method: options.aggregation_method },
+      true
+    );
+    if (!result.quotes.length) return json(502, { error: 'no price quote available' });
+    result.errors = result.errors.map(({ provider }) => ({
+      provider,
+      error: 'price quote unavailable',
+    }));
     return json(200, result);
   } catch (error) {
     return jsonError(502, error);

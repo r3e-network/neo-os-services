@@ -215,8 +215,13 @@ fn generate_layout(problem_secret: &[u8; 32], card_types: f64) -> Vec<Card> {
     cards
 }
 
-fn compute_exposed(cards: &[Card], picked_ids: &[i64]) -> Vec<bool> {
-    let picked: std::collections::HashSet<i64> = picked_ids.iter().copied().collect();
+fn covers(other: &Card, card: &Card) -> bool {
+    other.layer < card.layer
+        && (other.col - card.col).abs() <= 1
+        && (other.row - card.row).abs() <= 1
+}
+
+fn compute_exposed(cards: &[Card], picked: &std::collections::HashSet<i64>) -> Vec<bool> {
     let unpicked: Vec<&Card> = cards.iter().filter(|c| !picked.contains(&c.id)).collect();
     cards
         .iter()
@@ -224,11 +229,7 @@ fn compute_exposed(cards: &[Card], picked_ids: &[i64]) -> Vec<bool> {
             if picked.contains(&card.id) {
                 return false;
             }
-            !unpicked.iter().any(|other| {
-                other.layer < card.layer
-                    && (other.col - card.col).abs() <= 1
-                    && (other.row - card.row).abs() <= 1
-            })
+            !unpicked.iter().any(|other| covers(other, card))
         })
         .collect()
 }
@@ -236,7 +237,7 @@ fn compute_exposed(cards: &[Card], picked_ids: &[i64]) -> Vec<bool> {
 /// `{id, symbol, layer, exposed, picked}` views in card order.
 fn build_card_views(cards: &[Card], picked_ids: &[i64]) -> Json {
     let picked: std::collections::HashSet<i64> = picked_ids.iter().copied().collect();
-    let exposed = compute_exposed(cards, picked_ids);
+    let exposed = compute_exposed(cards, &picked);
     Json::Array(
         cards
             .iter()
@@ -282,19 +283,18 @@ fn apply_pick(
     slot: &[i64],
     card_id: i64,
 ) -> Result<PickResult, String> {
-    if !cards.iter().any(|c| c.id == card_id) {
-        return Err("card not found".into());
-    }
-    let exposed = compute_exposed(cards, picked_ids);
-    let card_index = cards
+    let card = cards
         .iter()
-        .position(|c| c.id == card_id)
-        .expect("card exists");
-    if !exposed[card_index] {
+        .find(|c| c.id == card_id)
+        .ok_or("card not found")?;
+    // A pick needs the exposure of just one card. Preserve the replay error
+    // for an already-picked card, which is also unexposed.
+    if picked_ids.contains(&card_id)
+        || cards
+            .iter()
+            .any(|other| covers(other, card) && !picked_ids.contains(&other.id))
+    {
         return Err("card is not exposed".into());
-    }
-    if picked_ids.contains(&card_id) {
-        return Err("card already picked".into());
     }
     let new_picked_ids: Vec<i64> = picked_ids
         .iter()
@@ -488,8 +488,7 @@ fn cards_of(value: &Json) -> Vec<Card> {
         .collect()
 }
 
-fn card_views_for_ids(cards: &[Card], picked_ids: &[i64], ids: &[i64]) -> Json {
-    let views = build_card_views(cards, picked_ids);
+fn card_views_for_ids(views: &Json, ids: &[i64]) -> Json {
     Json::Array(
         ids.iter()
             .filter_map(|id| {
@@ -515,22 +514,27 @@ fn current_view(cards: &[Card], state: &Json, matched: bool) -> Json {
         .and_then(Json::as_array)
         .map(|a| a.iter().filter_map(Json::as_i64).collect())
         .unwrap_or_default();
-    serde_json::json!({
+    let views = build_card_views(cards, &picked_ids);
+    let slots = card_views_for_ids(&views, &slot);
+    let mut view = serde_json::json!({
         "ok": true,
-        "cards": build_card_views(cards, &picked_ids),
-        "slots": card_views_for_ids(cards, &picked_ids, &slot),
+        "cards": null,
+        "slots": null,
         "matched": matched,
         "won": state.get("won").and_then(Json::as_bool).unwrap_or(false),
         "gameOver": state.get("gameOver").and_then(Json::as_bool).unwrap_or(false),
         "shuffleLeft": state.get("shuffleLeft").and_then(Json::as_i64).unwrap_or(1),
         "remove3Left": state.get("remove3Left").and_then(Json::as_i64).unwrap_or(1),
-    })
+    });
+    view["cards"] = views;
+    view["slots"] = slots;
+    view
 }
 
-pub fn deal(problem_secret: &[u8; 32], difficulty: u8) -> (Json, Json) {
+fn initial_state(problem_secret: &[u8; 32], difficulty: u8) -> (Json, Vec<Card>, i64) {
     let card_types = CARD_TYPES.get(difficulty as usize).copied().unwrap_or(8);
     let cards = generate_layout(problem_secret, card_types as f64);
-    let total_cards = cards.len() as i64;
+
     let state = serde_json::json!({
         "problemSecret": super::secret_to_json(problem_secret),
         "difficulty": difficulty,
@@ -543,6 +547,11 @@ pub fn deal(problem_secret: &[u8; 32], difficulty: u8) -> (Json, Json) {
         "gameOver": false,
         "acceptedOps": [],
     });
+    (state, cards, card_types)
+}
+pub fn deal(problem_secret: &[u8; 32], difficulty: u8) -> (Json, Json) {
+    let (state, cards, card_types) = initial_state(problem_secret, difficulty);
+    let total_cards = cards.len() as i64;
     let start_view = serde_json::json!({
         "cards": build_card_views(&cards, &[]),
         "slots": [],
@@ -554,12 +563,11 @@ pub fn deal(problem_secret: &[u8; 32], difficulty: u8) -> (Json, Json) {
     (state, start_view)
 }
 
-fn accepted_ops_of(state: &Json) -> Vec<Json> {
+fn accepted_ops_of(state: &Json) -> &[Json] {
     state
         .get("acceptedOps")
         .and_then(Json::as_array)
         .expect("sheep state carries acceptedOps")
-        .clone()
 }
 
 fn push_accepted_op(state: &mut Json, op: Json) {
@@ -587,17 +595,30 @@ fn set_replay_result(state: &mut Json, replayed: &SheepReplay) {
 }
 
 pub fn apply_op(state: &mut Json, op: &Json, _op_meta: &OpMeta) -> OpOutcome {
+    let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
+    let change = apply_change(state, &cards, op);
+    present(state, &cards, change)
+}
+
+type Change = Result<bool, (String, u16)>;
+
+fn present(state: &Json, cards: &[Card], change: Change) -> OpOutcome {
+    match change {
+        Ok(matched) => OpOutcome::View(current_view(cards, state, matched)),
+        Err((message, status)) => OpOutcome::Rejected { message, status },
+    }
+}
+
+// Share every state transition and rejection with replay. Only a live
+// request needs a rendered view of the board.
+fn apply_change(state: &mut Json, cards: &[Card], op: &Json) -> Change {
     let op_type = op_type_of(op);
 
     if op_type == "pick" {
         let card_id = number_field(op.get("cardId"));
         if !card_id.is_finite() || card_id.fract() != 0.0 || card_id < 0.0 {
-            return OpOutcome::Rejected {
-                message: "op.cardId must be a non-negative integer".into(),
-                status: 400,
-            };
+            return Err(("op.cardId must be a non-negative integer".into(), 400));
         }
-        let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
         let picked_ids: Vec<i64> = state
             .get("pickedIds")
             .and_then(Json::as_array)
@@ -608,54 +629,39 @@ pub fn apply_op(state: &mut Json, op: &Json, _op_meta: &OpMeta) -> OpOutcome {
             .and_then(Json::as_array)
             .map(|a| a.iter().filter_map(Json::as_i64).collect())
             .unwrap_or_default();
-        let result = match apply_pick(&cards, &picked_ids, &slot, card_id as i64) {
+        let result = match apply_pick(cards, &picked_ids, &slot, card_id as i64) {
             Ok(result) => result,
-            Err(message) => {
-                return OpOutcome::Rejected {
-                    message,
-                    status: 409,
-                }
-            }
+            Err(message) => return Err((message, 409)),
         };
         set_pick_result(state, &result);
         push_accepted_op(
             state,
             serde_json::json!({ "type": "pick", "cardId": js_num_json(card_id) }),
         );
-        return OpOutcome::View(current_view(&cards, state, result.matched));
+        return Ok(result.matched);
     }
 
     if op_type == "shuffle" {
         let shuffle_left = state.get("shuffleLeft").and_then(Json::as_i64).unwrap_or(1);
         if shuffle_left <= 0 {
-            return OpOutcome::Rejected {
-                message: "no shuffles remaining".into(),
-                status: 409,
-            };
+            return Err(("no shuffles remaining".into(), 409));
         }
         state["shuffleLeft"] = Json::from(shuffle_left - 1);
         push_accepted_op(state, serde_json::json!({ "type": "shuffle" }));
-        let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
-        return OpOutcome::View(current_view(&cards, state, false));
+        return Ok(false);
     }
 
     if op_type == "remove3" {
         let remove3_left = state.get("remove3Left").and_then(Json::as_i64).unwrap_or(1);
         if remove3_left <= 0 {
-            return OpOutcome::Rejected {
-                message: "no remove3 uses remaining".into(),
-                status: 409,
-            };
+            return Err(("no remove3 uses remaining".into(), 409));
         }
         let slot_len = state
             .get("slot")
             .and_then(Json::as_array)
             .map_or(0, Vec::len);
         if slot_len < 3 {
-            return OpOutcome::Rejected {
-                message: "remove3 requires at least 3 tray cards".into(),
-                status: 409,
-            };
+            return Err(("remove3 requires at least 3 tray cards".into(), 409));
         }
         state["remove3Left"] = Json::from(remove3_left - 1);
         // Remove first 3 items from the tray
@@ -670,25 +676,24 @@ pub fn apply_op(state: &mut Json, op: &Json, _op_meta: &OpMeta) -> OpOutcome {
         state["slot"] = Json::Array(slot);
         state["gameOver"] = Json::Bool(false);
         push_accepted_op(state, serde_json::json!({ "type": "remove3" }));
-        let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
-        return OpOutcome::View(current_view(&cards, state, false));
+        return Ok(false);
     }
 
-    OpOutcome::Rejected {
-        message: format!("unknown op.type: {op_type}"),
-        status: 400,
-    }
+    Err((format!("unknown op.type: {op_type}"), 400))
 }
 
 pub fn apply_undo(state: &mut Json, _op_meta: &OpMeta) -> OpOutcome {
+    let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
+    let change = undo_change(state);
+    present(state, &cards, change)
+}
+
+fn undo_change(state: &mut Json) -> Change {
     let pick_index = accepted_ops_of(state)
         .iter()
         .rposition(|op| op.get("type").and_then(Json::as_str) == Some("pick"));
     let Some(pick_index) = pick_index else {
-        return OpOutcome::Rejected {
-            message: "nothing to undo".into(),
-            status: 409,
-        };
+        return Err(("nothing to undo".into(), 409));
     };
     state
         .get_mut("acceptedOps")
@@ -698,26 +703,20 @@ pub fn apply_undo(state: &mut Json, _op_meta: &OpMeta) -> OpOutcome {
     let secret = super::state_secret(state);
     let difficulty = state.get("difficulty").and_then(Json::as_u64).unwrap_or(0) as u8;
     let replayed =
-        replay_sheep(&secret, difficulty, &accepted_ops_of(state)).expect("accepted ops replay");
+        replay_sheep(&secret, difficulty, accepted_ops_of(state)).expect("accepted ops replay");
     set_replay_result(state, &replayed);
-    let cards = cards_of(state.get("cards").expect("sheep state carries cards"));
-    OpOutcome::View(current_view(&cards, state, false))
+    Ok(false)
 }
 
 pub fn replay(problem_secret: &[u8; 32], op_log: &[Json], difficulty: u8) -> Result<Json, String> {
-    let (mut state, _) = deal(problem_secret, difficulty);
+    let (mut state, cards, _) = initial_state(problem_secret, difficulty);
     for (i, op) in op_log.iter().enumerate() {
-        let op_type = op_type_of(op);
-        let outcome = if op_type == "undo" {
-            apply_undo(&mut state, &OpMeta::resumed(*problem_secret, difficulty, i))
+        let outcome = if op_type_of(op) == "undo" {
+            undo_change(&mut state)
         } else {
-            apply_op(
-                &mut state,
-                op,
-                &OpMeta::resumed(*problem_secret, difficulty, i),
-            )
+            apply_change(&mut state, &cards, op)
         };
-        if let OpOutcome::Rejected { message, .. } = outcome {
+        if let Err((message, _)) = outcome {
             return Err(format!("invalid replay op at index {i}: {message}"));
         }
         let won = state.get("won").and_then(Json::as_bool).unwrap_or(false);
@@ -772,4 +771,31 @@ pub fn score(
             "cards_cleared": cards_cleared as i64,
         })),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_acceptance_matches_the_displayed_cards() {
+        for types in CARD_TYPES {
+            let cards = generate_layout(&[42; 32], types as f64);
+            for count in 0..=cards.len() {
+                let picked = cards
+                    .iter()
+                    .rev()
+                    .take(count)
+                    .map(|c| c.id)
+                    .collect::<Vec<_>>();
+                let views = build_card_views(&cards, &picked);
+                for (card, view) in cards.iter().zip(views.as_array().unwrap()) {
+                    assert_eq!(
+                        apply_pick(&cards, &picked, &[], card.id).is_ok(),
+                        view["exposed"] == true
+                    );
+                }
+            }
+        }
+    }
 }

@@ -17,11 +17,12 @@
 
 use neo_os_chain_n3::custody::CustodyClient;
 use neo_os_chain_n3::rpc::NeoRpcClient;
-use neo_os_chain_n3::tx::{CustodySigner, CustodySignerAdapter};
+use neo_os_chain_n3::tx::{
+    transaction_execution, transaction_execution_with_timeout, CustodySigner, CustodySignerAdapter,
+};
 use neo_os_chain_n3::HttpTransport;
 use neo_os_core::base64::encode_standard;
 use neo_os_core::n3_tx::parse_unsigned_tx;
-use serde_json::Value;
 
 use crate::sponsor::{SignedTx, SponsorSubmit, SubmitOutcome, VmReceipt};
 
@@ -46,10 +47,12 @@ impl<C: HttpTransport, R: HttpTransport> ChainSubmit<C, R> {
     fn observe(&self, tx_hash: &str) -> SubmitOutcome {
         let attempts = self.confirm_attempts.max(1);
         for attempt in 0..attempts {
-            if let Ok(log) = self.rpc.get_application_log(tx_hash) {
-                if let Some(receipt) = receipt_from_log(tx_hash, &log) {
-                    return SubmitOutcome::Confirmed(receipt);
-                }
+            if let Ok(outcome) = transaction_execution(&self.rpc, tx_hash) {
+                return SubmitOutcome::Confirmed(VmReceipt {
+                    tx_hash: tx_hash.into(),
+                    vm_state: outcome.vm_state,
+                    exception: outcome.exception,
+                });
             }
             if attempt + 1 < attempts {
                 (self.wait)(self.confirm_wait_ms);
@@ -93,6 +96,17 @@ impl<C: HttpTransport, R: HttpTransport> SponsorSubmit for ChainSubmit<C, R> {
         })
     }
 
+    fn observe_signed(&self, signed: &SignedTx) -> Option<VmReceipt> {
+        // One read round for late receipts. Share a second across the
+        // configured nodes without entering the full confirmation wait.
+        let outcome = transaction_execution_with_timeout(&self.rpc, &signed.tx_hash, 1_000).ok()?;
+        Some(VmReceipt {
+            tx_hash: signed.tx_hash.clone(),
+            vm_state: outcome.vm_state,
+            exception: outcome.exception,
+        })
+    }
+
     fn broadcast_and_confirm(&self, signed: &SignedTx) -> SubmitOutcome {
         match self.rpc.send_raw_transaction(&signed.raw_base64) {
             // The node accepted the bytes. Acceptance is not confirmation.
@@ -102,40 +116,12 @@ impl<C: HttpTransport, R: HttpTransport> SponsorSubmit for ChainSubmit<C, R> {
             Ok(false) => SubmitOutcome::Rejected(
                 "sendrawtransaction refused the signed transaction".to_string(),
             ),
-            // A timeout, a connection failure or an ambiguous node error: the
-            // transaction may or may not have been taken. Nothing is claimed.
-            Err(_) => SubmitOutcome::Unknown,
+            // The response may have been lost after admission. Only a
+            // matching application log can settle this attempt.
+            Err(_) => self
+                .observe_signed(signed)
+                .map(SubmitOutcome::Confirmed)
+                .unwrap_or(SubmitOutcome::Unknown),
         }
     }
-}
-
-/// `getapplicationlog` → the first execution's `vmstate` and exception.
-///
-/// A log with no concrete execution state is not a receipt: the observer keeps
-/// looking rather than inventing one.
-fn receipt_from_log(tx_hash: &str, log: &Value) -> Option<VmReceipt> {
-    if log.get("txid").and_then(Value::as_str).is_some_and(|id| {
-        !id.eq_ignore_ascii_case(tx_hash)
-            && !id.eq_ignore_ascii_case(tx_hash.trim_start_matches("0x"))
-    }) {
-        return None;
-    }
-    let execution = log.get("executions")?.as_array()?.first()?;
-    let vm_state = execution
-        .get("vmstate")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|state| !state.is_empty())?
-        .to_ascii_uppercase();
-    let exception = execution
-        .get("exception")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_string);
-    Some(VmReceipt {
-        tx_hash: tx_hash.to_string(),
-        vm_state,
-        exception,
-    })
 }

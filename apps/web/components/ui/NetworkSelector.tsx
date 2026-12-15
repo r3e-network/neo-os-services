@@ -2,23 +2,24 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown, Check } from 'lucide-react';
-import { getBrowserNetworkKey, getSelectedNetworkKey } from '@/lib/networks';
+import { useRouter } from 'next/navigation';
+import { networkRegistry, type NetworkKey } from '@/lib/networks';
+import { networkChange } from '@/lib/network-navigation';
 
 const networks = [
   { key: 'mainnet' as const, label: 'Mainnet', color: 'var(--neo-green)' },
   { key: 'testnet' as const, label: 'Testnet', color: 'var(--warning)' },
 ];
 
-export function NetworkSelector() {
+type Props = { selectedKey: NetworkKey; onSelect?: () => void };
+
+export function NetworkSelector({ selectedKey, onSelect }: Props) {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
-  const [selectedKey, setSelectedKey] = useState(getSelectedNetworkKey);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setSelectedKey(getBrowserNetworkKey());
-  }, []);
-
-  useEffect(() => {
+    if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -26,32 +27,46 @@ export function NetworkSelector() {
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isOpen]);
 
-  const handleNetworkSelect = (key: 'mainnet' | 'testnet') => {
-    setSelectedKey(key);
+  const handleNetworkSelect = (key: NetworkKey) => {
     setIsOpen(false);
-    const url = new URL(window.location.href);
-    url.searchParams.set('network', key);
-    window.location.href = url.toString();
+    onSelect?.();
+    const change = networkChange(window.location.href, key);
+    if (!change) return;
+    const { url, clientOnly } = change;
+    if (clientOnly) window.history.pushState(null, '', url);
+    else router.push(url.pathname + url.search + url.hash, { scroll: false });
   };
 
   const selectedNetwork = networks.find((n) => n.key === selectedKey);
   const isMainnet = selectedKey === 'mainnet';
 
   return (
-    <div ref={dropdownRef} style={{ position: 'relative' }}>
+    <div
+      ref={dropdownRef}
+      style={{ position: 'relative' }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && isOpen) {
+          setIsOpen(false);
+          dropdownRef.current?.querySelector('button')?.focus();
+        }
+      }}
+    >
       <button
+        type="button"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         style={{
           display: 'inline-flex',
+          minHeight: 44,
           alignItems: 'center',
           gap: '8px',
           padding: '0.5rem 0.75rem',
           background: isMainnet ? 'var(--neo-green-dim)' : 'rgba(245, 158, 11, 0.1)',
           border: `1px solid ${isMainnet ? 'rgba(22, 199, 132, 0.28)' : 'rgba(245, 158, 11, 0.3)'}`,
           borderRadius: '12px',
-          color: isMainnet ? 'var(--neo-green)' : 'var(--warning)',
+          color: isMainnet ? '#05684a' : '#865100',
           fontSize: '0.75rem',
           fontWeight: 700,
           fontFamily: 'var(--font-mono)',
@@ -73,15 +88,15 @@ export function NetworkSelector() {
 
       {isOpen && (
         <div
+          className="network-picker-menu"
           style={{
             position: 'absolute',
             top: '100%',
-            right: 0,
             marginTop: '8px',
             background: 'var(--bg-card)',
             border: '1px solid var(--border-dim)',
             borderRadius: '12px',
-            minWidth: '180px',
+            minWidth: '204px',
             zIndex: 1000,
             overflow: 'hidden',
             boxShadow: 'var(--ns-shadow-lg)',
@@ -110,6 +125,8 @@ export function NetworkSelector() {
           {networks.map((network) => (
             <button
               key={network.key}
+              type="button"
+              aria-pressed={selectedKey === network.key}
               onClick={() => handleNetworkSelect(network.key)}
               style={{
                 display: 'flex',
@@ -155,7 +172,7 @@ export function NetworkSelector() {
                       fontFamily: 'var(--font-mono)',
                     }}
                   >
-                    {network.key.toUpperCase()}
+                    Magic {networkRegistry[network.key].neo_n3.network_magic}
                   </div>
                 </div>
               </div>

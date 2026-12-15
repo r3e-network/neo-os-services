@@ -12,7 +12,7 @@ export function SnippetIssuesBanner({ issues }: SnippetIssuesBannerProps) {
         padding: '1rem',
         background: 'rgba(245, 158, 11, 0.08)',
         border: '1px solid rgba(245, 158, 11, 0.25)',
-        color: '#fcd34d',
+        color: '#754100',
         fontSize: '0.85rem',
         lineHeight: 1.7,
       }}

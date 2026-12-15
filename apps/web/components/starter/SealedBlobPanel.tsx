@@ -1,41 +1,24 @@
 'use client';
 
-type SealedBlobPanelProps = {
-  blob: string;
-};
+import { useRef } from 'react';
+import { CopyButton } from '@/components/ui/CopyButton';
+import styles from './studio.module.css';
 
-export function SealedBlobPanel({ blob }: SealedBlobPanelProps) {
+export function SealedBlobPanel({ blob }: { blob: string }) {
+  const source = useRef<HTMLElement>(null);
   return (
-    <div
-      style={{
-        padding: '1rem',
-        background: 'var(--bg-panel)',
-        border: '1px solid var(--border-dim)',
-        borderLeft: '3px solid var(--neo-green)',
-        borderRadius: 'var(--ns-radius-md)',
-      }}
-    >
-      <div
-        style={{
-          fontSize: '0.65rem',
-          color: 'var(--text-secondary)',
-          fontWeight: 800,
-          marginBottom: '0.5rem',
-          fontFamily: 'var(--font-mono)',
-        }}
-      >
-        SEALED BLOB
+    <div className={styles.sealed}>
+      <div>
+        <strong>Sealed blob</strong>
+        <CopyButton
+          key={blob}
+          code={blob}
+          source={source}
+          label="ciphertext"
+          title="Copy ciphertext"
+        />
       </div>
-      <div
-        style={{
-          fontSize: '0.75rem',
-          color: 'var(--neo-green)',
-          wordBreak: 'break-all',
-          fontFamily: 'var(--font-mono)',
-        }}
-      >
-        {blob}
-      </div>
+      <code ref={source}>{blob}</code>
     </div>
   );
 }

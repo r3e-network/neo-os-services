@@ -106,4 +106,94 @@ begin
   j:=morpheus_delivery_lookup(j->>'job_key');
   if j->>'status'<>'queued' or j->'journal' ? 'signed' then raise exception 'finalized failure replay retained old signed plan'; end if;
 end $$;
+-- A singular TestNet feed job may defer another eligible pair. The next
+-- interval must resolve the pending identity before planning anything else.
+do $$
+declare
+  j jsonb;
+  next_tick jsonb;
+  baseline jsonb := '{"NEO-USD":{"timestamp":1500},"GAS-USD":{"timestamp":1000}}';
+  patch jsonb := '{"feed_response":{"pairs":["TWELVEDATA:GAS-USD"],"skipped":[{"symbol":"NEO-USD","reason":"deferred_single_write"}]},"feed_baseline_patch":{"GAS-USD":{"timestamp":4000}}}';
+begin
+  perform morpheus_delivery_feed_baseline('testnet','neo_n3','single-feed',baseline);
+  perform morpheus_delivery_enqueue('testnet','neo_n3','single-feed','1','single','{"kind":"feed","requestId":"1"}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','single','A',60000);
+  perform morpheus_delivery_transition(j->>'job_key','A',(j->>'generation')::bigint,'prepared',patch,60000);
+  perform morpheus_delivery_transition(j->>'job_key','A',(j->>'generation')::bigint,'signed','{"tx_hash":"tx1","raw":"gas-only"}',60000);
+  perform morpheus_delivery_transition(j->>'job_key','A',(j->>'generation')::bigint,'retry','{"error":"pending"}',60000);
+  next_tick:=morpheus_delivery_enqueue('testnet','neo_n3','single-feed','2','single','{"kind":"feed","requestId":"2"}');
+  if next_tick->>'job_key' is distinct from j->>'job_key' or next_tick->>'status' is distinct from 'broadcast_unknown'
+    or next_tick#>>'{journal,signed,raw}' is distinct from 'gas-only'
+    or next_tick#>'{journal,prepared}' is distinct from patch
+    then raise exception 'pending feed lost identity or deferred symbols'; end if;
+  if morpheus_delivery_feed_baseline('testnet','neo_n3','single-feed') is distinct from baseline
+    then raise exception 'pending feed advanced baseline'; end if;
+  update morpheus_delivery_jobs set next_attempt_at=clock_timestamp()-interval '1 second' where job_key=j->>'job_key';
+  j:=morpheus_delivery_claim('testnet','neo_n3','single','B',60000);
+  if j is null or (j->'journal') ? 'feed_retry_turn' then raise exception 'signed recovery consumed a turn'; end if;
+  perform morpheus_delivery_transition(j->>'job_key','B',(j->>'generation')::bigint,'faulted','{"tx_hash":"tx1","vm_state":"FAULT"}',60000);
+  if morpheus_delivery_feed_baseline('testnet','neo_n3','single-feed') is distinct from baseline
+    then raise exception 'faulted feed advanced baseline'; end if;
+  perform morpheus_delivery_enqueue('testnet','neo_n3','single-feed','3','single','{"kind":"feed","requestId":"3"}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','single','C',60000);
+  if j#>>'{journal,feed_retry_turn}' is distinct from '1' then raise exception 'FAULT did not rotate next plan'; end if;
+  perform morpheus_delivery_transition(j->>'job_key','C',(j->>'generation')::bigint,'prepared',patch,60000);
+  perform morpheus_delivery_transition(j->>'job_key','C',(j->>'generation')::bigint,'signed','{"tx_hash":"tx2","raw":"fresh-gas"}',60000);
+  perform morpheus_delivery_transition(j->>'job_key','C',(j->>'generation')::bigint,'completed','{"tx_hash":"tx2","vm_state":"HALT"}',60000);
+  if morpheus_delivery_feed_baseline('testnet','neo_n3','single-feed')
+    is distinct from '{"NEO-USD":{"timestamp":1500},"GAS-USD":{"timestamp":4000}}'::jsonb
+    then raise exception 'confirmed singular feed must advance only its signed pair'; end if;
+  perform morpheus_delivery_enqueue('testnet','neo_n3','single-feed','4','single','{"kind":"feed","requestId":"4"}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','single','D',60000);
+  if j is null or (j->'journal') ? 'feed_retry_turn' then raise exception 'HALT did not restore oldest due'; end if;
+end $$;
+-- Failed or abandoned plans must not monopolize the oldest-due slot. The
+-- cursor survives job and owner changes, without advancing a confirmed quote.
+do $$
+declare j jsonb; k text; leased bigint; competing jsonb;
+begin
+  perform morpheus_delivery_enqueue('testnet','neo_n3','rotation','1','rotation-lane',
+    '{"kind":"feed","requestId":"1","max_attempts":4}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','A',60000);
+  if j is null or (j->'journal') ? 'feed_retry_turn' then raise exception 'first plan must use oldest due'; end if;
+  k:=j->>'job_key';
+  leased:=(j->>'generation')::bigint;
+  perform morpheus_delivery_transition(k,'A',leased,'renew','{}',60000);
+  perform morpheus_delivery_transition(k,'A',leased,'retry','{"error":"simulation fault"}',60000);
+  if morpheus_delivery_claim('testnet','neo_n3','rotation-lane','B',60000) is not null then
+    raise exception 'backoff bypassed'; end if;
+  update morpheus_delivery_jobs set next_attempt_at=clock_timestamp()-interval '1 second' where job_key=k;
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','B',60000);
+  if j#>>'{journal,feed_retry_turn}' is distinct from '1' or j->>'attempts' is distinct from '2'
+    then raise exception 'first retry absent or renewal consumed a turn'; end if;
+  competing:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','C',60000);
+  if competing is not null then raise exception 'competing owner claimed active feed'; end if;
+  update morpheus_delivery_jobs set lease_until=clock_timestamp()-interval '1 second' where job_key=k;
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','C',60000);
+  if j#>>'{journal,feed_retry_turn}' is distinct from '2' then raise exception 'abandoned plan did not rotate'; end if;
+  begin
+    perform morpheus_delivery_transition(k,'A',leased,'no_update','{}',60000);
+    raise exception 'stale worker cleared rotation';
+  exception when sqlstate 'P0002' then null;
+  end;
+  -- A prepared decision is resumed without another planning turn.
+  perform morpheus_delivery_transition(k,'C',(j->>'generation')::bigint,'prepared','{"no_update":true}',60000);
+  update morpheus_delivery_jobs set lease_until=clock_timestamp()-interval '1 second' where job_key=k;
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','D',60000);
+  if j#>>'{journal,feed_retry_turn}' is distinct from '2' then raise exception 'prepared resume consumed a turn'; end if;
+  perform morpheus_delivery_transition(k,'D',(j->>'generation')::bigint,'no_update','{}',60000);
+  perform morpheus_delivery_enqueue('testnet','neo_n3','rotation','2','rotation-lane',
+    '{"kind":"feed","requestId":"2","max_attempts":1}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','D',60000);
+  if j is null or (j->'journal') ? 'feed_retry_turn' then raise exception 'no-update did not restore oldest due'; end if;
+  j:=morpheus_delivery_transition(j->>'job_key','D',(j->>'generation')::bigint,'retry','{"error":"simulation fault"}',60000);
+  if j->>'status' is distinct from 'dead_letter' then raise exception 'attempt limit changed'; end if;
+  perform morpheus_delivery_enqueue('testnet','neo_n3','other-contract','3','rotation-lane','{"kind":"feed","requestId":"3"}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','E',60000);
+  if j is null or (j->'journal') ? 'feed_retry_turn' then raise exception 'other contract inherited rotation'; end if;
+  perform morpheus_delivery_transition(j->>'job_key','E',(j->>'generation')::bigint,'no_update','{}',60000);
+  perform morpheus_delivery_enqueue('testnet','neo_n3','rotation','4','rotation-lane','{"kind":"feed","requestId":"4"}');
+  j:=morpheus_delivery_claim('testnet','neo_n3','rotation-lane','F',60000);
+  if j#>>'{journal,feed_retry_turn}' is distinct from '3' then raise exception 'lost retry cursor across successes'; end if;
+end $$;
 rollback;

@@ -4,6 +4,7 @@ import {
   derivePackageReadiness,
   evaluateOracleKeyStatus,
   evaluateOracleStateStatus,
+  feeObservation,
   readOracleStateFromBody,
 } from '../components/dashboard/oracleReadiness';
 
@@ -112,5 +113,31 @@ describe('oracle readiness helpers', () => {
       tone: 'warning',
     });
     expect(readiness.detail).toContain('encrypted params remain disabled');
+  });
+});
+
+describe('workbench fee lifetime', () => {
+  const stamp = '2026-12-13T07:11:22.000Z';
+  const now = Date.parse(stamp);
+  it('uses remaining server lifetime even when the visitor clock is ahead', () => {
+    const headers = new Headers({ date: new Date(now + 5000).toUTCString(), age: '3' });
+    expect(feeObservation(stamp, headers, now + 180000)).toEqual({
+      observedAt: stamp,
+      until: now + 184000,
+    });
+  });
+  it('allows second precision in Date without extending the budget beyond 12 seconds', () => {
+    const headers = new Headers({ date: new Date(now).toUTCString() });
+    expect(feeObservation(new Date(now + 840).toISOString(), headers, now)?.until).toBe(
+      now + 12000
+    );
+    expect(feeObservation(new Date(now + 12000).toISOString(), headers, now)).toBeNull();
+  });
+  it('rejects missing, expired and inconsistent observations', () => {
+    expect(feeObservation(undefined, new Headers(), now)).toBeNull();
+    expect(feeObservation(stamp, new Headers(), now + 12000)).toBeNull();
+    expect(feeObservation(stamp, new Headers({ age: '12' }), now)).toBeNull();
+    expect(feeObservation(stamp, new Headers({ age: '-1' }), now)).toBeNull();
+    expect(feeObservation(stamp, new Headers(), now + 11000)?.until).toBe(now + 12000);
   });
 });

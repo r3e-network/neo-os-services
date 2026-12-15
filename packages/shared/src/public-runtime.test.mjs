@@ -55,6 +55,27 @@ test('buildPublicRuntimeStatusSnapshot combines origin probes into an operationa
   assert.equal(snapshot.runtime.info.composeHash, 'compose-hash-123');
 });
 
+test('runtime health preserves network and boolean readiness from the probe alone', () => {
+  const snapshot = (body) => buildPublicRuntimeStatusSnapshot({
+    catalog: runtimeCatalog,
+    health: { ok: true, status: 200, body },
+    info: { ok: true, status: 200, body: { runtime: { network: 'mainnet', ready: true } } },
+  }).runtime;
+  const runtime = snapshot({ status: 'ok', network: ' Testnet ', ready: false });
+  assert.equal(runtime.health.network, 'testnet');
+  assert.equal(runtime.health.ready, false);
+  assert.equal(runtime.status, 'degraded');
+  for (const ready of ['false', 'true', 1, null]) {
+    const invalid = snapshot({ status: 'ok', network: 'mainnet', ready });
+    assert.equal(invalid.health.ready, null);
+    assert.equal(invalid.status, 'degraded');
+  }
+  for (const body of [{}, { network: ['mainnet'], ready: 'true' }, { network: 'unknown' }]) {
+    assert.equal(snapshot(body).health.network, null);
+    assert.equal(snapshot(body).health.ready, null);
+  }
+});
+
 test('buildPublicRuntimeStatusSnapshot reports the emergency shim payload as degraded despite status ok', () => {
   // Exact live payload served by the emergency fallback runtime during a TEE
   // outage: HTTP 200 + status 'ok' but explicitly degraded with a reason.

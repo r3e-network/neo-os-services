@@ -121,6 +121,31 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
+#[test]
+fn broadcast_refusal_cannot_rule_out_an_earlier_submission() {
+    let refused = r#"{"jsonrpc":"2.0","id":1,"result":false}"#;
+    let accepted = r#"{"jsonrpc":"2.0","id":1,"result":true}"#;
+    let invalid = r#"{"jsonrpc":"2.0","id":1,"result":"true"}"#;
+    for (replies, expected, calls) in [
+        (vec![(200, refused)], Some(false), 1),
+        (vec![(504, "{}"), (200, refused)], None, 2),
+        (vec![(200, invalid), (200, refused)], None, 2),
+        (vec![(504, "{}"), (200, accepted)], Some(true), 2),
+        (vec![(200, invalid), (200, accepted)], Some(true), 2),
+    ] {
+        let transport = ScriptedTransport::new(&replies);
+        let urls = vec!["https://one.example".into(), "https://two.example".into()];
+        let client = NeoRpcClient::new(&transport, urls.clone(), false).unwrap();
+        assert_eq!(
+            client.send_raw_transaction("fixture").ok(),
+            expected,
+            "{replies:?}"
+        );
+        assert_eq!(transport.calls.lock().unwrap().len(), calls);
+        assert_eq!(client.urls()[0], urls[usize::from(expected == Some(true))]);
+    }
+}
+
 /// Deterministic clock: now is a fixed counter the test mutates.
 #[derive(Default)]
 struct FakeWaiter {
@@ -361,7 +386,8 @@ fn normalize_public_key_rejects_junk() {
 
 #[test]
 fn confirm_poll_resolves_on_halt_and_throws_on_fault() {
-    let halt_log = r#"{"jsonrpc":"2.0","id":1,"result":{"executions":[{"vmstate":"HALT"}]}}"#;
+    let halt_log =
+        r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}"#;
     let transport = ScriptedTransport::new(&[(200, halt_log)]);
     let client = rpc_client(&transport);
     let waiter = FakeWaiter::default();
@@ -385,7 +411,7 @@ fn confirm_poll_resolves_on_halt_and_throws_on_fault() {
     );
 
     // A confirmed FAULT is a hard error, never a benign outcome.
-    let fault_log = r#"{"jsonrpc":"2.0","id":1,"result":{"executions":[{"vmstate":"FAULT","exception":"already fulfilled"}]}}"#;
+    let fault_log = r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"FAULT","exception":"already fulfilled"}]}}"#;
     let transport = ScriptedTransport::new(&[(200, fault_log)]);
     let client = rpc_client(&transport);
     let error = confirm_fulfill_execution(
@@ -402,6 +428,66 @@ fn confirm_poll_resolves_on_halt_and_throws_on_fault() {
         error,
         "Neo N3 fulfillRequest faulted for request 77 (0xabc): already fulfilled"
     );
+}
+
+#[test]
+fn confirm_rejects_foreign_log_before_promoting_a_node() {
+    let good = r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"ABC","executions":[{"vmstate":"FAULT","exception":"target failed"}]}}"#;
+    for bad in [
+        r#"{"executions":[{"vmstate":"HALT"}]}"#,
+        r#"{"txid":"0xdef","executions":[{"vmstate":"HALT"}]}"#,
+        r#"{"txid":null,"executions":[{"vmstate":"HALT"}]}"#,
+        r#"{"blockhash":"0xdef","executions":[{"vmstate":"HALT"}]}"#,
+    ] {
+        let wrong = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{bad}}}"#);
+        let transport = ScriptedTransport::new(&[(200, &wrong), (200, good)]);
+        let client = NeoRpcClient::new(
+            &transport,
+            vec!["https://one.example".into(), "https://two.example".into()],
+            false,
+        )
+        .unwrap();
+        let clock = FakeWaiter::default();
+        let result =
+            confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 250, true);
+        assert!(result.unwrap_err().contains("target failed"));
+        assert_eq!(client.urls()[0], "https://two.example");
+        assert!(clock.sleeps.lock().unwrap().is_empty());
+        assert_eq!(transport.calls.lock().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn confirm_budget_does_not_start_another_poll_at_the_deadline() {
+    let pending = r#"{"jsonrpc":"2.0","id":1,"result":{"executions":[]}}"#;
+    for (timeout, sleeps, calls) in [
+        (250, vec![250], 1),
+        (1000, vec![1000], 1),
+        (1250, vec![1000, 250], 2),
+    ] {
+        let transport = ScriptedTransport::new(&[(200, pending); 3]);
+        let client = rpc_client(&transport);
+        let clock = FakeWaiter::default();
+        let outcome =
+            confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", timeout, false)
+                .unwrap();
+        assert_eq!(outcome.vm_state, "UNKNOWN");
+        assert_eq!(
+            (
+                *clock.now.lock().unwrap(),
+                transport.calls.lock().unwrap().len()
+            ),
+            (timeout, calls)
+        );
+        assert_eq!(*clock.sleeps.lock().unwrap(), sleeps);
+    }
+}
+
+#[test]
+fn incomplete_vm_state_is_never_a_successful_execution() {
+    for execution in [json!({}), json!({"vmstate": null}), json!({"vmstate":"  "})] {
+        assert!(assert_halt_execution("77", "0xabc", &execution, "fulfill").is_err());
+    }
 }
 
 #[test]
@@ -521,4 +607,431 @@ fn assert_halt_shapes_fault_errors_exactly() {
             exception: None
         }
     );
+}
+
+#[test]
+fn stale_receipt_fails_over_before_sleep_and_stays_on_current_node() {
+    let pending = r#"{"jsonrpc":"2.0","id":1,"result":{"executions":[]}}"#;
+    let ready = r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0XABC","executions":[{"trigger":"Application","vmstate":" halt ","exception":null}]}}"#;
+    let transport = ScriptedTransport::new(&[(200, pending), (200, ready), (200, ready)]);
+    let client = NeoRpcClient::new(
+        &transport,
+        vec![
+            "https://stale.example".into(),
+            "https://current.example".into(),
+        ],
+        false,
+    )
+    .unwrap();
+    let clock = FakeWaiter::default();
+    let result =
+        confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 500, false).unwrap();
+    let calls = transport.calls.lock().unwrap().len();
+    let elapsed = *clock.now.lock().unwrap();
+    eprintln!(
+        "stale first node, ready backup: state={} calls={calls} elapsed_ms={elapsed}",
+        result.vm_state
+    );
+    assert_eq!(result.vm_state, "HALT");
+    assert_eq!(elapsed, 0);
+    assert_eq!(calls, 2);
+    assert_eq!(client.urls()[0], "https://current.example");
+    confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 500, true).unwrap();
+    assert_eq!(transport.calls.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn only_consistent_application_executions_are_terminal() {
+    for entries in [
+        json!([{"vmstate":"HALT","exception":"contract rejected"}]),
+        json!([{"vmstate":"HALT","exception":false}]),
+        json!([{"vmstate":"HALT","trigger":"OnPersist"}]),
+        json!([{"vmstate":"HALT","trigger":null}]),
+        json!([{"vmstate":"HALT"},{"vmstate":"FAULT"}]),
+        json!([{"vmstate":"UNKNOWN"}]),
+        json!([{"vmstate":"BREAK"}]),
+        json!([{"vmstate":"  "}]),
+    ] {
+        let invalid =
+            json!({"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":entries}})
+                .to_string();
+        let transport = ScriptedTransport::new(&[(200, &invalid)]);
+        let result = confirm_fulfill_execution(
+            &rpc_client(&transport),
+            &FakeWaiter::default(),
+            "77",
+            "0xabc",
+            "fulfill",
+            0,
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.vm_state, "UNKNOWN", "{entries}");
+    }
+    let rpc_error =
+        r#"{"jsonrpc":"2.0","id":1,"error":{"code":-100,"message":"Neo N3 fulfill faulted"}}"#;
+    let transport = ScriptedTransport::new(&[(200, rpc_error)]);
+    let result = confirm_fulfill_execution(
+        &rpc_client(&transport),
+        &FakeWaiter::default(),
+        "77",
+        "0xabc",
+        "fulfill",
+        0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.vm_state, "UNKNOWN");
+}
+
+#[test]
+fn incomplete_or_out_of_range_simulation_never_reaches_custody() {
+    for payload in [
+        json!({"state":"HALT"}),
+        json!({"state":"HALT","gasconsumed":"-1"}),
+        json!({"state":"HALT","gasconsumed":"18446744073709551616"}),
+        json!({"state":"HALT","gasconsumed":u128::MAX.to_string()}),
+        json!({"state":"HALT","gasconsumed":10,"exception":"failed"}),
+        json!({"state":"BREAK","gasconsumed":"1000"}),
+        json!({"gasconsumed":"1000"}),
+    ] {
+        let result = json!({"jsonrpc":"2.0","id":1,"result":payload}).to_string();
+        let rpc = ScriptedTransport::new(&[
+            (200, r#"{"jsonrpc":"2.0","id":1,"result":100}"#),
+            (200, &result),
+        ]);
+        let custody = ScriptedTransport::new(&[]);
+        let error = build_sign_and_broadcast(
+            &rpc_client(&rpc),
+            &custody_client(&custody),
+            &signer(),
+            &FixedNonce(4),
+            &[0x11],
+            &BroadcastOptions::default(),
+        )
+        .unwrap_err();
+        let attempted = custody.calls.lock().unwrap().len();
+        eprintln!("invalid simulation {payload} custody_calls={attempted}");
+        assert_eq!(attempted, 0, "{payload}: {error}");
+        assert_eq!(rpc.calls.lock().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn malformed_fee_rpc_uses_backup_without_resigning_or_restarting() {
+    let rpc = ScriptedTransport::new(&[
+        (200, r#"{"jsonrpc":"2.0","id":1,"result":100}"#),
+        (200, r#"{"jsonrpc":"2.0","id":1,"result":{"state":"HALT"}}"#),
+        (
+            200,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"state":"HALT","gasconsumed":"150000"}}"#,
+        ),
+        (
+            200,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"networkfee":"invalid"}}"#,
+        ),
+        (
+            200,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"networkfee":"200000"}}"#,
+        ),
+        (200, r#"{"jsonrpc":"2.0","id":1,"result":true}"#),
+    ]);
+    let client = NeoRpcClient::new(
+        &rpc,
+        vec!["https://one.example".into(), "https://two.example".into()],
+        false,
+    )
+    .unwrap();
+    let custody = ScriptedTransport::new(&[(200, WITNESS_REPLY), (200, WITNESS_REPLY)]);
+    build_sign_and_broadcast(
+        &client,
+        &custody_client(&custody),
+        &signer(),
+        &FixedNonce(4),
+        &[0x11],
+        &BroadcastOptions::default(),
+    )
+    .unwrap();
+    let calls = rpc.calls.lock().unwrap();
+    assert_eq!(calls.len(), 6);
+    for (i, j) in [(1, 2), (3, 4)] {
+        assert_eq!(
+            calls[i].split_once(" :: ").unwrap().1,
+            calls[j].split_once(" :: ").unwrap().1
+        );
+    }
+    assert_eq!(custody.calls.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn overflowing_fees_and_block_heights_stop_before_final_witness() {
+    for fee in [
+        "18446744073709551615",
+        "340282366920938463463374607431768211455",
+    ] {
+        let fee = json!({"jsonrpc":"2.0","id":1,"result":{"networkfee":fee}}).to_string();
+        let rpc = ScriptedTransport::new(&[
+            (200, r#"{"jsonrpc":"2.0","id":1,"result":100}"#),
+            (
+                200,
+                r#"{"jsonrpc":"2.0","id":1,"result":{"state":"HALT","gasconsumed":"100000"}}"#,
+            ),
+            (200, &fee),
+        ]);
+        let custody = ScriptedTransport::new(&[(200, WITNESS_REPLY)]);
+        let error = build_sign_and_broadcast(
+            &rpc_client(&rpc),
+            &custody_client(&custody),
+            &signer(),
+            &FixedNonce(4),
+            &[0x11],
+            &BroadcastOptions::default(),
+        )
+        .unwrap_err();
+        assert!(error.contains("fee"), "{error}");
+        assert_eq!(custody.calls.lock().unwrap().len(), 1);
+        assert_eq!(rpc.calls.lock().unwrap().len(), 3);
+    }
+    let rpc = ScriptedTransport::new(&[(200, r#"{"jsonrpc":"2.0","id":1,"result":4294967295}"#)]);
+    let custody = ScriptedTransport::new(&[]);
+    let error = build_sign_and_broadcast(
+        &rpc_client(&rpc),
+        &custody_client(&custody),
+        &signer(),
+        &FixedNonce(4),
+        &[0x11],
+        &BroadcastOptions::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("block"), "{error}");
+    assert!(custody.calls.lock().unwrap().is_empty());
+    assert_eq!(rpc.calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn failover_respects_time_spent_in_the_first_application_log_request() {
+    struct Slow<'a>(&'a FakeWaiter);
+    impl HttpTransport for Slow<'_> {
+        fn post(&self, url: &str, _: &str) -> Result<(u16, String), String> {
+            assert_eq!(url, "https://slow.example");
+            *self.0.now.lock().unwrap() += 250;
+            Ok((
+                200,
+                json!({"jsonrpc":"2.0","id":1,"result":{"executions":[]}}).to_string(),
+            ))
+        }
+        fn get(&self, _: &str) -> Result<(u16, String), String> {
+            unreachable!()
+        }
+    }
+    let clock = FakeWaiter::default();
+    let client = NeoRpcClient::new(
+        Slow(&clock),
+        vec![
+            "https://slow.example".into(),
+            "https://backup.example".into(),
+        ],
+        false,
+    )
+    .unwrap();
+    let outcome =
+        confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 250, false).unwrap();
+    assert_eq!(outcome.vm_state, "UNKNOWN");
+    assert_eq!(*clock.now.lock().unwrap(), 250);
+    assert!(clock.sleeps.lock().unwrap().is_empty());
+}
+
+#[test]
+fn valid_fault_is_final_even_if_a_second_node_would_say_halt() {
+    let fault = r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"FAULT","exception":"denied"}]}}"#;
+    let halt =
+        r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}"#;
+    let transport = ScriptedTransport::new(&[(200, fault), (200, halt)]);
+    let client = NeoRpcClient::new(
+        &transport,
+        vec!["https://one.example".into(), "https://two.example".into()],
+        false,
+    )
+    .unwrap();
+    let clock = FakeWaiter::default();
+    let error = confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 1250, true)
+        .unwrap_err();
+    assert!(error.ends_with("denied"));
+    assert_eq!(transport.calls.lock().unwrap().len(), 1);
+    assert!(clock.sleeps.lock().unwrap().is_empty());
+}
+
+#[test]
+fn confirmation_staggers_lagging_nodes_but_keeps_full_final_failover() {
+    let pending = r#"{"jsonrpc":"2.0","id":1,"result":{"executions":[]}}"#;
+    let halt =
+        r#"{"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}"#;
+    let mut replies = vec![(200, pending); 8];
+    replies.push((200, halt));
+    let transport = ScriptedTransport::new(&replies);
+    let urls: Vec<String> = ["a", "b", "c"]
+        .map(|id| format!("https://{id}.example"))
+        .into();
+    let client = NeoRpcClient::new(&transport, urls.clone(), false).unwrap();
+    let clock = FakeWaiter::default();
+    let outcome =
+        confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 5000, true).unwrap();
+    assert_eq!(outcome.vm_state, "HALT");
+    assert_eq!(*clock.now.lock().unwrap(), 3000);
+    let calls = transport.calls.lock().unwrap();
+    for (index, node) in [0, 1, 2, 0, 1, 2, 0, 1, 2].into_iter().enumerate() {
+        assert!(calls[index].starts_with(&format!("POST {} ", urls[node])));
+    }
+    assert_eq!(client.urls()[0], urls[2]);
+}
+
+#[test]
+fn confirmation_shares_a_deadline_across_slow_nodes_and_reuses_unused_time() {
+    struct Timed<'a>(&'a FakeWaiter);
+    impl HttpTransport for Timed<'_> {
+        fn post(&self, _: &str, _: &str) -> Result<(u16, String), String> {
+            panic!("timed read bypassed transport budget")
+        }
+        fn get(&self, _: &str) -> Result<(u16, String), String> {
+            unreachable!()
+        }
+        fn post_with_timeout(
+            &self,
+            url: &str,
+            _: &str,
+            budget: u64,
+        ) -> Result<(u16, String), String> {
+            let mut now = self.0.now.lock().unwrap();
+            match url {
+                "https://slow.example" => {
+                    assert_eq!(budget, 150);
+                    *now += budget;
+                    Err("timed out".into())
+                }
+                "https://offline.example" => {
+                    assert_eq!(budget, 75);
+                    *now += 10;
+                    Err("refused".into())
+                }
+                "https://ready.example" => {
+                    assert_eq!(budget, 140);
+                    Ok((200,json!({"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":[{"vmstate":"HALT"}]}}).to_string()))
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    let clock = FakeWaiter::default();
+    let transport = Timed(&clock);
+    let urls = ["slow", "offline", "ready"]
+        .map(|name| format!("https://{name}.example"))
+        .into();
+    let client = NeoRpcClient::new(&transport, urls, false).unwrap();
+    let outcome =
+        confirm_fulfill_execution(&client, &clock, "77", "0xabc", "fulfill", 300, true).unwrap();
+    assert_eq!(outcome.vm_state, "HALT");
+    assert_eq!(*clock.now.lock().unwrap(), 160);
+    assert!(clock.sleeps.lock().unwrap().is_empty());
+}
+
+#[test]
+fn slow_indexer_can_confirm_after_the_initial_empty_poll() {
+    struct Delayed<'a> {
+        clock: &'a FakeWaiter,
+        latency: u64,
+        indexed_at: u64,
+        vm: &'a str,
+        active: &'a str,
+    }
+    impl HttpTransport for Delayed<'_> {
+        fn post(&self, _: &str, _: &str) -> Result<(u16, String), String> {
+            unreachable!()
+        }
+        fn get(&self, _: &str) -> Result<(u16, String), String> {
+            unreachable!()
+        }
+        fn post_with_timeout(
+            &self,
+            url: &str,
+            _: &str,
+            budget: u64,
+        ) -> Result<(u16, String), String> {
+            let mut now = self.clock.now.lock().unwrap();
+            let mut executions = json!([]);
+            if url == self.active {
+                *now += self.latency.min(budget);
+                if self.latency > budget {
+                    return Err("request timed out".into());
+                }
+                if *now >= self.indexed_at {
+                    executions = json!([{"trigger":"Application", "vmstate":self.vm}]);
+                }
+            } else if url == "https://down.example" {
+                return Err("offline".into());
+            }
+            Ok((
+                200,
+                json!({"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":executions}})
+                    .to_string(),
+            ))
+        }
+    }
+    for (count, index, deadline, latency, indexed_at) in [
+        (3, 0, 45_000, 750, 15_000),
+        (2, 0, 45_000, 1_100, 15_000),
+        (4, 2, 45_000, 1_500, 15_000),
+        (2, 0, 500, 300, 0),
+    ] {
+        for vm in ["HALT", "FAULT"] {
+            let clock = FakeWaiter::default();
+            let urls: Vec<_> = ["first", "down", "third", "lagging"]
+                .iter()
+                .take(count)
+                .map(|id| format!("https://{id}.example"))
+                .collect();
+            let active = urls[index].clone();
+            let client = NeoRpcClient::new(
+                Delayed {
+                    clock: &clock,
+                    latency,
+                    indexed_at,
+                    vm,
+                    active: &active,
+                },
+                urls,
+                false,
+            )
+            .unwrap();
+            let result = confirm_fulfill_execution(
+                &client, &clock, "77", "0xabc", "fulfill", deadline, true,
+            );
+            if vm == "FAULT" {
+                assert!(result.unwrap_err().contains("VM state FAULT"));
+            } else {
+                assert_eq!(result.unwrap().vm_state, "HALT");
+            }
+            assert!(*clock.now.lock().unwrap() < deadline);
+            assert_eq!(client.urls()[0], active);
+        }
+    }
+}
+
+#[test]
+fn unidentified_terminal_logs_cannot_confirm_or_fault_a_transaction() {
+    for state in ["HALT", "FAULT"] {
+        let log =
+            json!({"jsonrpc":"2.0","id":1,"result":{"executions":[{"vmstate":state}]}}).to_string();
+        let transport = ScriptedTransport::new(&[(200, &log)]);
+        let result = confirm_fulfill_execution(
+            &rpc_client(&transport),
+            &FakeWaiter::default(),
+            "77",
+            "0xabc",
+            "fulfill",
+            500,
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.vm_state, "UNKNOWN");
+    }
 }

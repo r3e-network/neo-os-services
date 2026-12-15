@@ -1,0 +1,42 @@
+.examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+  gap: 0.65rem;
+}
+.examples details {
+  border: 1px solid var(--border-dim);
+  border-radius: var(--ns-radius-sm);
+  background: var(--bg-card);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.examples summary {
+  padding: 0.8rem 0.9rem;
+  color: var(--accent-purple);
+  cursor: pointer;
+}
+.examples summary code {
+  color: var(--text-primary);
+  font: 650 0.875rem var(--font-mono);
+}
+.examples summary span {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  display: inline-block;
+  padding-inline-start: 0.4rem;
+}
+.examples summary:hover,
+.examples details[open] summary {
+  background: var(--bg-panel);
+  border-radius: inherit;
+}
+.examples details p {
+  font-size: 0.875rem;
+  margin: 0.75rem 1rem;
+}
+.examples details pre {
+  white-space: pre-wrap;
+  margin: 1rem;
+  padding: 0.8rem;
+}

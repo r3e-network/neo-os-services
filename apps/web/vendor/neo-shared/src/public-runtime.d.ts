@@ -26,6 +26,8 @@ export type PublicRuntimeStatusSnapshot = {
   runtime: {
     status: 'operational' | 'degraded' | 'down';
     health: {
+      network: 'mainnet' | 'testnet' | null;
+      ready: boolean | null;
       ok: boolean;
       statusCode: number;
       state: 'ok' | 'degraded' | 'down';

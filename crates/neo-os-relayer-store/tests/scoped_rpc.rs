@@ -91,6 +91,7 @@ fn tables_maintenance_wrong_network_and_method_never_reach_transport() {
         ("rpc/morpheus_delivery_replay", "POST", "mainnet"),
         ("rpc/morpheus_delivery_import_legacy", "POST", "mainnet"),
         ("rpc/morpheus_delivery_sponsor_reserve", "POST", "mainnet"),
+        ("rpc/morpheus_delivery_sponsor_claim", "POST", "mainnet"),
         ("rpc/morpheus_delivery_claim", "GET", "mainnet"),
         ("rpc/morpheus_delivery_claim", "POST", "testnet"),
         ("rpc/morpheus_delivery_claim?admin=true", "POST", "mainnet"),

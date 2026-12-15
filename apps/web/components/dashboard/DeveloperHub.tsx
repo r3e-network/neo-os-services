@@ -1,368 +1,187 @@
 'use client';
 
-import { useState } from 'react';
-import { Code2, Terminal, ChevronRight, Workflow, Fingerprint, Copy, Check } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronDown, Code2, Workflow, BookOpen, Terminal, Search } from 'lucide-react';
 import {
-  CONTRACT_EXAMPLE,
+  oracleExample,
+  builtinRequest,
+  matchingBuiltins,
   AUTOMATION_PATTERNS,
   BUILTIN_FUNCTIONS,
   SECURITY_CONCEPTS,
 } from '@/lib/docs-data';
+import type { NetworkKey } from '@/lib/networks';
+import { CopyButton } from '../ui/CopyButton';
+import { getDashboardNetworkConfig } from './networkSelection';
+import styles from './developer-hub.module.css';
 
-export function DeveloperHub() {
-  const [copied, setCopied] = useState<string | null>(null);
-  const contractExample = CONTRACT_EXAMPLE;
+const sections = [
+  { label: 'Oracle', icon: Code2 },
+  { label: 'Compute', icon: Terminal },
+  { label: 'Automation', icon: Workflow },
+  { label: 'Trust', icon: BookOpen },
+] as const;
 
-  const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(text);
-    setTimeout(() => setCopied(null), 2000);
-  };
+function Snippet({ label, code }: { label: string; code: string }) {
+  const source = useRef<HTMLElement>(null);
+  return (
+    <div className={styles.snippet}>
+      <div className={styles.toolbar}>
+        <strong>{label}</strong>
+        <CopyButton key={code} code={code} label={label} source={source} />
+      </div>
+      <pre tabIndex={0} aria-label={label}>
+        <code ref={source}>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function ComputeReference() {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const matches = matchingBuiltins(query);
+
+  // Allow manual collapse, but open a unique search match on the first keystroke that narrows it down.
+  const expanded = open ?? (matches.length === 1 ? matches[0].name : null);
+
+  function search(value: string) {
+    setQuery(value);
+    setOpen(null);
+  }
 
   return (
-    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: '4rem' }}>
-      {/* 1. Header & Architecture */}
-      <section
-        className="card-industrial"
-        style={{
-          padding: '3rem',
-          textAlign: 'center',
-          background:
-            'radial-gradient(circle at center, rgba(139, 92, 246, 0.05) 0%, transparent 70%)',
-        }}
-      >
-        <h2
-          style={{
-            fontSize: '2.5rem',
-            fontWeight: 900,
-            marginBottom: '1rem',
-            letterSpacing: 0,
-          }}
-        >
-          Protocol Reference
-        </h2>
-        <p
-          style={{
-            color: 'var(--text-secondary)',
-            fontSize: '1rem',
-            maxWidth: '700px',
-            margin: '0 auto 2rem',
-          }}
-        >
-          Reference the current Morpheus stack, from sealed payload construction and callback
-          routing to workflow orchestration and attestation review.
-        </p>
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '2rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div
-              style={{
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                background: 'var(--neo-green)',
-              }}
-            ></div>
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-              TEE-PROVEN
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div
-              style={{
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                background: 'var(--accent-purple)',
-              }}
-            ></div>
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-              SEALED PAYLOADS
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div
-              style={{
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                background: 'var(--accent-blue)',
-              }}
-            ></div>
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-              ASYNC CALLBACKS
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Implementation & Code Examples */}
-      <section className="stagger-1">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '2rem' }}>
-          <Code2 className="text-neo" size={20} />
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Integration Examples</h3>
-        </div>
-        <div className="card-industrial" style={{ padding: '0', overflow: 'hidden' }}>
-          <div
-            style={{
-              display: 'flex',
-              background: 'rgba(83, 58, 253, 0.045)',
-              borderBottom: '1px solid var(--border-dim)',
-              padding: '1rem 2rem',
+    <section>
+      <h3>Built-in compute</h3>
+      <p>
+        JSON bodies for authorized calls to <code>/api/compute/execute</code>.
+      </p>
+      <div className={styles.search}>
+        <Search size={17} aria-hidden />
+        <input
+          ref={input}
+          type="search"
+          aria-label="Search functions, categories or parameters"
+          placeholder="Function or parameter"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              search('');
+              input.current?.focus();
             }}
           >
-            <span
-              style={{
-                color: 'var(--text-primary)',
-                fontWeight: 700,
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.8rem',
-              }}
-            >
-              Neo N3 (C#)
-            </span>
-          </div>
-          <div style={{ position: 'relative' }}>
-            <pre
-              className="code-editor"
-              style={{
-                borderRadius: 0,
-                border: 'none',
-                minHeight: '320px',
-                fontSize: '0.85rem',
-                background: 'transparent',
-                boxShadow: 'none',
-              }}
-            >
-              {contractExample}
-            </pre>
-            <button
-              onClick={() => handleCopy(contractExample)}
-              style={{
-                position: 'absolute',
-                top: '1.5rem',
-                right: '1.5rem',
-                background: 'var(--bg-panel)',
-                border: '1px solid var(--border-highlight)',
-                borderRadius: 'var(--ns-radius-xs)',
-                padding: '8px',
-                cursor: 'pointer',
-              }}
-            >
-              {copied === contractExample ? (
-                <Check size={14} className="text-neo" />
-              ) : (
-                <Copy size={14} className="text-muted" />
+            Clear
+          </button>
+        )}
+      </div>
+      <small role="status">
+        {matches.length} of {BUILTIN_FUNCTIONS.length} functions
+      </small>
+      {!matches.length && (
+        <p>
+          No functions found. Try a name like <code>hash</code> or a parameter like{' '}
+          <code>modulus</code>.
+        </p>
+      )}
+      {matches.map((fn) => (
+        <article key={fn.name} className={styles.row}>
+          <button
+            type="button"
+            aria-expanded={expanded === fn.name}
+            onClick={() => setOpen(expanded === fn.name ? '' : fn.name)}
+          >
+            <code>{fn.name}</code>
+            <span>{fn.category}</span>
+            <ChevronDown aria-hidden size={16} />
+          </button>
+          {expanded === fn.name && (
+            <div className={styles.detail}>
+              <p>{fn.desc}</p>
+              <p>
+                Input · <code>{fn.params}</code>
+              </p>
+              {fn.template && (
+                <p>Template only. Replace the example inputs with your own values.</p>
               )}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. API Dictionary */}
-      <section className="stagger-2">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '2rem' }}>
-          <Terminal className="text-accent-purple" size={20} />
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Enclave SDK (Javascript)</h3>
-        </div>
-        <div className="grid grid-2" style={{ gap: '1.5rem' }}>
-          {BUILTIN_FUNCTIONS.map((fn) => (
-            <div
-              key={fn.name}
-              className="card-industrial"
-              style={{ padding: '1.75rem', borderLeft: '2px solid var(--accent-purple)' }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  marginBottom: '1rem',
-                  alignItems: 'center',
-                }}
-              >
-                <code
-                  style={{
-                    color: 'var(--neo-green)',
-                    fontWeight: 800,
-                    fontSize: '0.95rem',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {fn.name}
-                </code>
-                <span
-                  className="badge-outline"
-                  style={{
-                    color: 'var(--accent-purple)',
-                    fontSize: '0.55rem',
-                    borderColor: 'var(--accent-purple)',
-                  }}
-                >
-                  {fn.category}
-                </span>
-              </div>
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--text-secondary)',
-                  marginBottom: '1.25rem',
-                  lineHeight: 1.6,
-                }}
-              >
-                {fn.desc}
-              </p>
-              <div
-                style={{
-                  background: 'var(--bg-panel)',
-                  padding: '1rem',
-                  borderRadius: 'var(--ns-radius-sm)',
-                  border: '1px solid var(--border-dim)',
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: '0.65rem',
-                    color: 'var(--text-muted)',
-                    marginBottom: '0.5rem',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  // Usage
-                </div>
-                <code
-                  style={{
-                    fontSize: '0.75rem',
-                    color: 'var(--text-primary)',
-                    wordBreak: 'break-all',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {fn.example}
-                </code>
-              </div>
+              <Snippet label={fn.name + ' JSON'} code={builtinRequest(fn)} />
             </div>
-          ))}
-        </div>
-      </section>
+          )}
+        </article>
+      ))}
+    </section>
+  );
+}
 
-      {/* 4. Automation & Workflows */}
-      <section className="stagger-3">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '2rem' }}>
-          <Workflow className="text-neo" size={20} />
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Automation Blueprints</h3>
-        </div>
-        <div className="grid grid-2" style={{ gap: '2rem' }}>
+export function DeveloperHub({ network }: { network: NetworkKey }) {
+  const [active, setActive] = useState<(typeof sections)[number]['label']>('Oracle');
+  const { name, oracleContract } = getDashboardNetworkConfig(network);
+  const example = active === 'Oracle' ? oracleExample(name, oracleContract) : null;
+  return (
+    <div className={styles.hub}>
+      <div className={styles.navigation} role="group" aria-label="Developer references">
+        {sections.map(({ label, icon: Icon }) => (
+          <button
+            type="button"
+            key={label}
+            aria-pressed={active === label}
+            onClick={() => setActive(label)}
+          >
+            <Icon size={16} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      {active === 'Oracle' && (
+        <section>
+          <h3>Oracle integration</h3>
+          <p>
+            Request the NEO price with a sealed payload. Register the consumer for callbacks and
+            fund its Oracle credit before use.
+          </p>
+          {example ? (
+            <Snippet label={name + ' · C#'} code={example} />
+          ) : (
+            <p role="status">No Oracle contract is configured for {name}.</p>
+          )}
+        </section>
+      )}
+      {active === 'Compute' && <ComputeReference />}
+      {active === 'Automation' && (
+        <section>
+          <h3>Automation blueprints</h3>
+          <p>
+            These JSON fragments illustrate the workflow. Set the trigger values and complete the
+            execution details before use.
+          </p>
           {AUTOMATION_PATTERNS.map((p) => (
-            <div key={p.title} className="card-industrial" style={{ padding: '2rem' }}>
-              <h4 style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '1rem' }}>
-                {p.title}
-              </h4>
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--text-secondary)',
-                  marginBottom: '1.5rem',
-                }}
-              >
-                {p.desc}
-              </p>
-
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.5rem',
-                  marginBottom: '1.5rem',
-                }}
-              >
-                {p.steps.map((step) => (
-                  <div
-                    key={step}
-                    style={{
-                      display: 'flex',
-                      gap: '10px',
-                      alignItems: 'center',
-                      fontSize: '0.75rem',
-                      color: 'var(--text-muted)',
-                    }}
-                  >
-                    <ChevronRight size={12} className="text-neo" /> {step}
-                  </div>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  background: 'var(--bg-panel)',
-                  border: '1px solid var(--border-dim)',
-                  borderRadius: 'var(--ns-radius-sm)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    padding: '0.75rem 1rem',
-                    background: 'rgba(83, 58, 253, 0.045)',
-                    fontSize: '0.65rem',
-                    fontWeight: 800,
-                    color: 'var(--text-secondary)',
-                    borderBottom: '1px solid var(--border-dim)',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  JSON CONFIG
-                </div>
-                <pre
-                  style={{
-                    padding: '1rem',
-                    fontSize: '0.75rem',
-                    color: 'var(--neo-green)',
-                    opacity: 0.9,
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {JSON.stringify(p.config, null, 2)}
-                </pre>
-              </div>
-            </div>
+            <article key={p.title} className={styles.card}>
+              <h4>{p.title}</h4>
+              <p>{p.desc}</p>
+              {p.steps.map((step) => (
+                <p key={step}>{step}</p>
+              ))}
+              <Snippet label={p.trigger + ' JSON'} code={JSON.stringify(p.config, null, 2)} />
+            </article>
           ))}
-        </div>
-      </section>
-
-      {/* 5. Security & Trust Model */}
-      <section style={{ marginBottom: '4rem' }} className="stagger-4">
-        <div
-          className="card-industrial"
-          style={{
-            padding: '3rem',
-            border: '1px solid rgba(239, 68, 68, 0.15)',
-            background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.03), transparent)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '2rem' }}>
-            <Fingerprint className="text-accent-purple" size={20} />
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Trust & Security Model</h3>
-          </div>
-          <div className="grid grid-3" style={{ gap: '2rem' }}>
-            {SECURITY_CONCEPTS.map((c) => (
-              <div key={c.title}>
-                <h5
-                  style={{
-                    fontSize: '0.9rem',
-                    fontWeight: 800,
-                    marginBottom: '0.75rem',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {c.title}
-                </h5>
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                  {c.desc}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
+      {active === 'Trust' && (
+        <section>
+          <h3>Trust model</h3>
+          {SECURITY_CONCEPTS.map((c) => (
+            <article key={c.title} className={styles.card}>
+              <h4>{c.title}</h4>
+              <p>{c.desc}</p>
+            </article>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

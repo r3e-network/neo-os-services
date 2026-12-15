@@ -16,7 +16,9 @@ use neo_os_core::n3_tx::{
 };
 
 use crate::custody::CustodyClient;
-use crate::rpc::{NeoRpcClient, GAS_CONTRACT_HASH};
+use crate::rpc::{
+    parse_u128_field, ConfirmationPoll, NeoRpcClient, NeoRpcError, GAS_CONTRACT_HASH,
+};
 use crate::HttpTransport;
 
 pub const NEO_N3_TX_VALID_BLOCKS: u32 = 120;
@@ -274,7 +276,8 @@ pub fn build_and_sign<T: HttpTransport, N: NonceSource>(
     let valid_until_block = client
         .get_block_count()
         .map_err(|error| error.to_string())?
-        + NEO_N3_TX_VALID_BLOCKS;
+        .checked_add(NEO_N3_TX_VALID_BLOCKS)
+        .ok_or("Neo N3 valid-until block overflow")?;
     let nonce = nonce_source.nonce();
 
     let build_tx = |system_fee: u64, network_fee: u64| FeedTx {
@@ -288,48 +291,7 @@ pub fn build_and_sign<T: HttpTransport, N: NonceSource>(
         script,
     };
 
-    // Test invoke: FAULT detection and the simulated system-fee cost in one
-    // round-trip (zero-fee tx — the fees land below).
-    let zero_fee_tx = build_tx(0, 0);
-    let test_invoke = client
-        .call(
-            "invokescript",
-            json!([
-                base64(zero_fee_tx.script),
-                [{ "account": signer_hash, "scopes": "CalledByEntry" }]
-            ]),
-        )
-        .map_err(|error| error.to_string())?;
-    if test_invoke
-        .get("state")
-        .and_then(Value::as_str)
-        .map(|state| state.eq_ignore_ascii_case("FAULT"))
-        .unwrap_or(false)
-    {
-        let exception = test_invoke
-            .get("exception")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        return Err(match &options.build_test_invoke_fault_error {
-            Some(build) => build(exception),
-            None => format!(
-                "{} test invoke faulted: {}",
-                options.label,
-                if exception.is_empty() {
-                    "unknown error"
-                } else {
-                    exception
-                }
-            ),
-        });
-    }
-
-    let gas_consumed = parse_u128(&test_invoke, "gasconsumed").unwrap_or(0);
-    let system_fee = if options.system_fee_headroom {
-        gas_consumed + gas_consumed / NEO_N3_SYSTEM_FEE_HEADROOM_DIVISOR + NEO_N3_FEE_PADDING
-    } else {
-        gas_consumed + NEO_N3_FEE_PADDING
-    };
+    let system_fee = simulate_system_fee(client, script, &signer_hash, options)?;
 
     let adapter = CustodySignerAdapter {
         client: custody,
@@ -337,7 +299,7 @@ pub fn build_and_sign<T: HttpTransport, N: NonceSource>(
     };
 
     // Signature pass 1: witness present so calculatenetworkfee sees its size.
-    let first_tx = build_tx(system_fee as u64, 0);
+    let first_tx = build_tx(system_fee, 0);
     let witness = adapter.sign(&hex_lower(&first_tx.serialize_unsigned()))?;
     adapter.verify_witness(&witness)?;
 
@@ -346,17 +308,14 @@ pub fn build_and_sign<T: HttpTransport, N: NonceSource>(
             .serialize_signed(std::slice::from_ref(&witness))
             .as_slice(),
     );
-    let network_fee_raw = client
-        .calculate_network_fee(&signed_for_fee)
-        .map_err(|error| error.to_string())?;
-    let network_fee = network_fee_raw + NEO_N3_FEE_PADDING;
+    let network_fee = padded_network_fee(client, &signed_for_fee, system_fee)?;
 
     if let Some(ensure_fee_balance) = &options.ensure_fee_balance {
-        ensure_fee_balance(system_fee + network_fee)?;
+        ensure_fee_balance(u128::from(system_fee) + u128::from(network_fee))?;
     }
 
     // Signature pass 2: the fee-complete transaction.
-    let final_tx = build_tx(system_fee as u64, network_fee as u64);
+    let final_tx = build_tx(system_fee, network_fee);
     let witness = adapter.sign(&hex_lower(&final_tx.serialize_unsigned()))?;
     adapter.verify_witness(&witness)?;
 
@@ -373,44 +332,189 @@ pub fn build_and_sign<T: HttpTransport, N: NonceSource>(
     })
 }
 
-/// assertNeoN3HaltExecution: a FAULT (or any non-HALT VM state) is an error —
-/// a faulted fulfill must never be recorded as successful.
+// Reading a VM outcome and deciding whether to accept a FAULT are separate:
+// a real FAULT is authoritative and must not trigger RPC failover.
+fn vm_outcome(value: &Value, key: &str) -> Result<VmOutcome, String> {
+    let state = value.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    let vm_state = if state.eq_ignore_ascii_case("HALT") {
+        "HALT"
+    } else if state.eq_ignore_ascii_case("FAULT") {
+        "FAULT"
+    } else {
+        return Err("missing or non-terminal VM state".into());
+    };
+    let exception = match value.get("exception") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+        _ => return Err("invalid VM exception".into()),
+    };
+    if vm_state == "HALT" && exception.is_some() {
+        return Err("HALT conflicts with VM exception".into());
+    }
+    Ok(VmOutcome {
+        vm_state: vm_state.into(),
+        exception,
+    })
+}
+
+/// Confirm a transaction only from a single Application execution. Validate
+/// before node promotion so an indexing lag cannot pin the next poll.
+pub fn transaction_execution<T: HttpTransport>(
+    client: &NeoRpcClient<T>,
+    tx_hash: &str,
+) -> Result<VmOutcome, NeoRpcError> {
+    transaction_execution_polled(client, tx_hash, None)
+}
+
+/// A single observation with a shared transport budget across all nodes.
+/// Missing evidence never establishes absence, including at the deadline.
+pub fn transaction_execution_with_timeout<T: HttpTransport>(
+    client: &NeoRpcClient<T>,
+    tx_hash: &str,
+    timeout_ms: u64,
+) -> Result<VmOutcome, NeoRpcError> {
+    let start = std::time::Instant::now();
+    let urls = client.urls();
+    let poll = ConfirmationPoll {
+        urls: &urls,
+        remaining_ms: &|| timeout_ms.saturating_sub(start.elapsed().as_millis() as u64),
+        prefer_primary: false,
+    };
+    transaction_execution_polled(client, tx_hash, Some(poll))
+}
+
+fn transaction_execution_polled<T: HttpTransport>(
+    client: &NeoRpcClient<T>,
+    tx_hash: &str,
+    poll: Option<ConfirmationPoll<'_>>,
+) -> Result<VmOutcome, NeoRpcError> {
+    client.get_application_log_polled(tx_hash, poll, |log| {
+        let Some([execution]) = log
+            .get("executions")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        else {
+            return Err("expected one transaction execution".into());
+        };
+        // The RPC client already verifies any supplied ID against tx_hash.
+        // An anonymous execution cannot prove this transaction succeeded or
+        // failed, even if a preferred node timed out before we reached it.
+        if log.get("txid").is_none() {
+            return Err("transaction execution omitted txid".into());
+        }
+        if execution.get("trigger").is_some_and(|trigger| {
+            !trigger
+                .as_str()
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("Application"))
+        }) {
+            return Err("expected Application execution".into());
+        }
+        vm_outcome(execution, "vmstate")
+    })
+}
+
+/// Simulate the script bytes and validate the padded cost before signing.
+/// A malformed estimate can fail over. A contract FAULT stops immediately.
+pub fn simulate_system_fee<T: HttpTransport>(
+    client: &NeoRpcClient<T>,
+    script: &[u8],
+    signer_hash: &str,
+    options: &BroadcastOptions<'_>,
+) -> Result<u64, String> {
+    enum Simulation {
+        Fee(u64),
+        Fault(String),
+    }
+    let result = client
+        .call_with(
+            "invokescript",
+            json!([base64(script), [{"account":signer_hash, "scopes":"CalledByEntry"}]]),
+            |invoke| {
+                let outcome = vm_outcome(&invoke, "state")?;
+                if outcome.vm_state == "FAULT" {
+                    return Ok(Simulation::Fault(outcome.exception.unwrap_or_default()));
+                }
+                let gas = parse_u128_field(&invoke, "gasconsumed")
+                    .ok_or("simulation omitted valid gasconsumed")?;
+                let headroom = if options.system_fee_headroom {
+                    gas / NEO_N3_SYSTEM_FEE_HEADROOM_DIVISOR
+                } else {
+                    0
+                };
+                let fee = gas
+                    .checked_add(headroom)
+                    .and_then(|v| v.checked_add(NEO_N3_FEE_PADDING))
+                    .and_then(|v| u64::try_from(v).ok())
+                    .ok_or("Neo N3 system fee out of range")?;
+                Ok(Simulation::Fee(fee))
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    match result {
+        Simulation::Fee(fee) => Ok(fee),
+        Simulation::Fault(exception) => Err(match &options.build_test_invoke_fault_error {
+            Some(build) => build(&exception),
+            None => format!(
+                "{} test invoke faulted: {}",
+                options.label,
+                if exception.is_empty() {
+                    "unknown error"
+                } else {
+                    &exception
+                }
+            ),
+        }),
+    }
+}
+
+/// The feed and callback lanes share the same padding and wire fee bounds.
+pub fn padded_network_fee<T: HttpTransport>(
+    client: &NeoRpcClient<T>,
+    signed_base64: &str,
+    system_fee: u64,
+) -> Result<u64, String> {
+    client
+        .calculate_network_fee_with(signed_base64, |raw| {
+            let fee = raw
+                .checked_add(NEO_N3_FEE_PADDING)
+                .and_then(|v| u64::try_from(v).ok())
+                .ok_or("Neo N3 network fee out of range")?;
+            system_fee
+                .checked_add(fee)
+                .ok_or("Neo N3 total fee out of range")?;
+            Ok(fee)
+        })
+        .map_err(|e| e.to_string())
+}
+
+fn require_halt(
+    outcome: VmOutcome,
+    request_id: &str,
+    tx_hash: &str,
+    label: &str,
+) -> Result<VmOutcome, String> {
+    if outcome.vm_state != "HALT" {
+        let detail = outcome.exception.as_deref().unwrap_or("VM state FAULT");
+        return Err(format!(
+            "Neo N3 {label} faulted for request {request_id} ({tx_hash}): {detail}"
+        ));
+    }
+    Ok(outcome)
+}
+
 pub fn assert_halt_execution(
     request_id: &str,
     tx_hash: &str,
     execution: &Value,
     label: &str,
 ) -> Result<VmOutcome, String> {
-    let vm_state = execution
-        .get("vmstate")
-        .and_then(Value::as_str)
-        .map(|state| state.trim().to_uppercase())
-        .filter(|state| !state.is_empty())
-        .unwrap_or_else(|| "HALT".to_string());
-    let exception = execution
-        .get("exception")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if vm_state != "HALT" {
-        let detail = if exception.is_empty() {
-            format!("VM state {vm_state}")
-        } else {
-            exception.clone()
-        };
-        return Err(format!(
-            "Neo N3 {label} faulted for request {request_id} ({tx_hash}): {detail}"
-        ));
-    }
-    Ok(VmOutcome {
-        vm_state,
-        exception: if exception.is_empty() {
-            None
-        } else {
-            Some(exception)
-        },
-    })
+    let outcome = vm_outcome(execution, "vmstate").map_err(|detail| {
+        format!("Neo N3 {label} {detail} for request {request_id} ({tx_hash})")
+    })?;
+    require_halt(outcome, request_id, tx_hash, label)
 }
 
 /// confirmNeoN3FulfillExecution: poll the application log until a concrete
@@ -429,48 +533,70 @@ pub fn confirm_fulfill_execution<T: HttpTransport, W: Waiter>(
     throw_on_timeout: bool,
 ) -> Result<VmOutcome, String> {
     let deadline = waiter.now_ms().saturating_add(timeout_ms);
-    let mut last_error: Option<String> = None;
-    loop {
-        match client.get_application_log(tx_hash) {
-            Ok(app_log) => {
-                let execution = app_log
-                    .pointer("/executions/0")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                let vm_state = execution
-                    .get("vmstate")
-                    .and_then(Value::as_str)
-                    .map(|state| state.trim().to_uppercase())
-                    .unwrap_or_default();
-                if !vm_state.is_empty() {
-                    return assert_halt_execution(request_id, tx_hash, &execution, label);
-                }
-                // Log exists but has no execution result yet; keep polling.
-            }
-            Err(error) => {
-                let error_text = error.to_string();
-                if error_text.contains(&format!("Neo N3 {label} faulted")) {
-                    return Err(error_text);
-                }
-                last_error = Some(error_text);
-            }
+    const POLL_MS: u64 = 1_000;
+    let urls = client.urls();
+    let (primary, backup) = urls.split_at(urls.len().div_ceil(2));
+    let groups = [primary, backup];
+    let mut windows = [POLL_MS; 2];
+    let mut round = 0_u64;
+    let detail = loop {
+        // Start and finish with full failover. While all indexers lag,
+        // alternate halves so each node is probed at least every other
+        // round. Keep each confirmation independent of unrelated requests.
+        let start = waiter.now_ms();
+        let remaining = deadline.saturating_sub(start);
+        let stagger = round > 0 && !backup.is_empty() && remaining > 2 * POLL_MS;
+        let group = usize::from(round.is_multiple_of(2));
+        let targets = if stagger { groups[group] } else { &urls[..] };
+        // The polling cadence is not a latency ceiling. Keep at least half
+        // of the remaining time for the other group and final failover.
+        let until = if stagger {
+            start + windows[group].min(remaining / 2)
+        } else {
+            deadline
+        };
+        let poll = ConfirmationPoll {
+            urls: targets,
+            remaining_ms: &|| until.saturating_sub(waiter.now_ms()),
+            prefer_primary: round == 0 && remaining <= POLL_MS,
+        };
+        let error = match transaction_execution_polled(client, tx_hash, Some(poll)) {
+            Ok(outcome) => return require_halt(outcome, request_id, tx_hash, label),
+            Err(error) => error,
+        };
+        round += 1;
+        let elapsed = waiter.now_ms().saturating_sub(start);
+        let remaining = remaining.saturating_sub(elapsed);
+        if remaining == 0 {
+            break error.to_string();
+        }
+        // If even one node could have exhausted its fair share, increase
+        // this group's next window. Otherwise a 750 ms indexer in a pair
+        // would be cut off at 500 ms on every poll after the first.
+        if stagger && elapsed >= (until - start) / targets.len() as u64 {
+            windows[group] = windows[group].saturating_mul(2);
+        }
+        let sleep = if stagger {
+            POLL_MS.saturating_sub(elapsed)
+        } else {
+            remaining.min(POLL_MS)
+        };
+        if sleep > 0 {
+            waiter.sleep(sleep);
         }
         if waiter.now_ms() >= deadline {
-            let detail = last_error
-                .clone()
-                .unwrap_or_else(|| format!("{label} application log unavailable before timeout"));
-            if throw_on_timeout {
-                return Err(format!(
-                    "Neo N3 {label} confirmation timed out for request {request_id} ({tx_hash}): {detail}"
-                ));
-            }
-            return Ok(VmOutcome {
-                vm_state: "UNKNOWN".to_string(),
-                exception: Some(detail),
-            });
+            break error.to_string();
         }
-        waiter.sleep(1000);
+    };
+    if throw_on_timeout {
+        return Err(format!(
+            "Neo N3 {label} confirmation timed out for request {request_id} ({tx_hash}): {detail}"
+        ));
     }
+    Ok(VmOutcome {
+        vm_state: "UNKNOWN".to_string(),
+        exception: Some(detail),
+    })
 }
 
 // ---- fee top-up lane ----
@@ -765,14 +891,6 @@ fn strip0x_lower(value: &str) -> String {
 
 fn base64(bytes: &[u8]) -> String {
     neo_os_core::base64::encode_standard(bytes)
-}
-
-fn parse_u128(value: &Value, field: &str) -> Option<u128> {
-    match value.get(field) {
-        Some(Value::String(text)) => text.parse::<u128>().ok(),
-        Some(Value::Number(number)) => number.as_u64().map(|v| v as u128),
-        _ => None,
-    }
 }
 
 fn hex_field(value: &Value, field: &str) -> Vec<u8> {

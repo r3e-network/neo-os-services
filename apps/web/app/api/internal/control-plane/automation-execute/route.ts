@@ -1,6 +1,7 @@
 import { isAuthorizedWorkflowRequest } from '@/lib/control-plane-auth';
 import { sendHeartbeat } from '@/lib/heartbeat';
 import {
+  LegacyTxProxyUnavailable,
   fetchAutomationJobForBackend,
   patchAutomationJobForBackend,
   queueNeoN3AutomationViaBackend,
@@ -251,6 +252,9 @@ export async function POST(request: Request) {
       automation_id: automationId,
       error: error instanceof Error ? error.message : String(error),
     });
+    if (error instanceof LegacyTxProxyUnavailable) {
+      return Response.json({ error: error.message }, { status: 503 });
+    }
     // SECURITY (S21): do not echo internal error detail to the caller; the
     // detail is retained in the heartbeat payload for operators.
     return Response.json(

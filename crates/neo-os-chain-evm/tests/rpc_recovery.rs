@@ -1,4 +1,4 @@
-use neo_os_chain_evm::{rpc::EvmRpcClient, HttpTransport};
+use neo_os_chain_evm::{rpc::EvmRpcClient, EvmWaiter, HttpTransport};
 use std::sync::Mutex;
 
 struct Scripted(Mutex<Vec<(u16, String)>>);
@@ -93,4 +93,97 @@ fn send_raw_transaction_requires_a_valid_hash() {
     assert!(client(vec![(200, body)])
         .send_raw_transaction("0xdead")
         .is_ok());
+}
+
+#[test]
+fn a_valid_record_for_another_id_cannot_advance_the_scan() {
+    let vector: serde_json::Value =
+        serde_json::from_str(include_str!("vectors/get_request.json")).unwrap();
+    let result = serde_json::json!({"result": vector["encoded"]}).to_string();
+    let rpc = client(vec![(200, result.clone()), (200, result)]);
+    let records = rpc.scan_requests_by_id("0xabc", 42, 43);
+    assert!(
+        records.is_err(),
+        "accepted IDs {:?}",
+        records
+            .unwrap()
+            .iter()
+            .map(|r| &r["id"])
+            .collect::<Vec<_>>()
+    );
+}
+
+#[derive(Default)]
+struct Clock(std::cell::Cell<u64>);
+
+impl EvmWaiter for Clock {
+    fn now_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn sleep(&self, duration: std::time::Duration) {
+        self.0.set(self.0.get() + duration.as_millis() as u64);
+    }
+}
+
+#[test]
+fn receipt_budget_stops_before_late_receipts() {
+    let pending = (200, r#"{"result":null}"#.to_string());
+    let success = (
+        200,
+        r#"{"result":{"transactionHash":"0xabc","status":"0x1","blockNumber":"0x10"}}"#.to_string(),
+    );
+    for timeout in [250, 1000, 1250] {
+        let count = if timeout > 1000 { 2 } else { 1 };
+        let mut script = vec![pending.clone(); count];
+        script.push(success.clone());
+        let rpc = client(script);
+        let clock = Clock::default();
+        let result = rpc.wait_for_receipt(&clock, "0xabc", timeout);
+        assert_eq!((clock.now_ms(), result.is_err()), (timeout, true));
+        assert!(result.unwrap_err().is_transport());
+        assert!(rpc.transaction_receipt("0xabc").unwrap().is_some());
+    }
+    let clock = Clock::default();
+    let receipt = client(vec![pending, success])
+        .wait_for_receipt(&clock, "0xabc", 1001)
+        .unwrap();
+    assert_eq!((clock.now_ms(), receipt.block_number), (1000, 16));
+}
+
+#[test]
+fn wrong_rpc_response_id_cannot_resolve_a_pending_receipt() {
+    let stale = (200, r#"{"jsonrpc":"2.0","id":2,"result":{"transactionHash":"0xabc","status":"0x1","blockNumber":"0x10"}}"#.to_string());
+    let pending = (200, r#"{"jsonrpc":"2.0","id":1,"result":null}"#.to_string());
+    assert_eq!(
+        client(vec![stale.clone(), pending])
+            .transaction_receipt("0xabc")
+            .unwrap(),
+        None
+    );
+    assert!(client(vec![stale.clone(), stale])
+        .transaction_receipt("0xabc")
+        .unwrap_err()
+        .is_transport());
+}
+
+#[test]
+fn an_invalid_receipt_status_is_not_an_observed_revert() {
+    let invalid = (
+        200,
+        r#"{"result":{"transactionHash":"0xabc","status":"0x2","blockNumber":"0x10"}}"#.to_string(),
+    );
+    let revert = (
+        200,
+        r#"{"result":{"transactionHash":"0xabc","status":"0x0","blockNumber":"0x11"}}"#.to_string(),
+    );
+    let clock = Clock::default();
+    let error = client(vec![invalid])
+        .wait_for_receipt(&clock, "0xabc", 250)
+        .unwrap_err();
+    assert!(error.to_string().contains("invalid status 2"), "{error}");
+    let error = client(vec![revert])
+        .wait_for_receipt(&clock, "0xabc", 250)
+        .unwrap_err();
+    assert!(error.to_string().contains("reverted in block 17"));
+    assert_eq!(clock.now_ms(), 0);
 }

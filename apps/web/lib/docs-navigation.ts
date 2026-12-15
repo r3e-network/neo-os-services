@@ -85,3 +85,11 @@ export function flattenDocsNavigation(
 ) {
   return sections.flatMap((section) => section.items);
 }
+
+// These two references are linked from articles rather than the sidebar.
+export function publicDocSlugs() {
+  const slugs = flattenDocsNavigation()
+    .filter(({ href }) => href.startsWith('/docs/r/'))
+    .map(({ href }) => href.slice('/docs/r/'.length));
+  return [...new Set([...slugs, 'HPKE_X25519_MIGRATION', 'PRODUCTION_RUST_TOPOLOGY'])].sort();
+}

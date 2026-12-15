@@ -522,11 +522,6 @@ pub fn visit(
         }] = json!(job.contract);
     }
     let config = &delivery_config;
-    let baseline = if kind == "feed" {
-        store.feed_baseline(chain, &job.contract, now())?
-    } else {
-        Value::Null
-    };
     let journal = DbJournal {
         store,
         job: Mutex::new(job),
@@ -547,10 +542,18 @@ pub fn visit(
             }
         });
         let result = if kind == "feed" {
-            crate::feed_sync::deliver_feed_journaled(
+            crate::feed_sync::deliver_feed_with_baseline(
                 config,
                 chain,
-                &baseline,
+                || {
+                    let contract = journal
+                        .job
+                        .lock()
+                        .map_err(|_| "journal lock poisoned")?
+                        .contract
+                        .clone();
+                    journal.store.feed_baseline(chain, &contract, now())
+                },
                 transport,
                 &neo_os_chain_evm::SystemEvmWaiter,
                 &neo_os_chain_n3::tx::OsNonce,
@@ -610,5 +613,161 @@ pub fn visit(
             )?;
             Ok(json!({"chain":chain,"status":journal.summary_status()?}))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{extract::OriginalUri, routing::post, Json, Router};
+
+    async fn visit_feed(journal: Value, state: &str, expected: &[&str]) -> Value {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let config = RelayerConfig {
+            repo_root: String::new(),
+            instance_id: "test".into(),
+            state_file: String::new(),
+            network: "testnet".into(),
+            node_env: "test".into(),
+            mode: "feed_only".into(),
+            active_chains: vec!["neo_n3".into()],
+            poll_interval_ms: 10,
+            concurrency: 1,
+            max_blocks_per_tick: 1,
+            discovery_idle_backoff_ms: 1,
+            state_persist_min_interval_ms: 1,
+            raw: json!({
+                "storeAuth":{"mode":"legacy_admin","apiKey":"fixture","url":base},
+                "neo_n3":{"rpcUrls":[format!("{base}/slow"),format!("{base}/ready")]}
+            }),
+        };
+        let job = Arc::new(Mutex::new(json!({
+            "job_key":"feed", "generation":7, "attempts":2,
+            "event":{}, "kind":"feed", "contract":"fixture", "chain":"neo_n3",
+            "status":"processing", "journal":journal
+        })));
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let observed = calls.clone();
+        let vm = state.to_owned();
+        let route = post(
+            move |OriginalUri(uri): OriginalUri, Json(body): Json<Value>| async move {
+                let path = uri
+                    .path()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("morpheus_delivery_");
+                let op = body.get("p_op").and_then(Value::as_str).unwrap_or(path);
+                observed.lock().unwrap().push(op.to_string());
+                let mut job = job.lock().unwrap();
+                if path == "transition" {
+                    assert_eq!(body["p_generation"], 7);
+                    assert_eq!(body["p_owner"], "test");
+                }
+                match op {
+                    "claim" | "renew" => {}
+                    "signed" => job["journal"]["signed"] = body["p_data"].clone(),
+                    "feed_baseline" => return "broken baseline".to_string(),
+                    "slow" | "ready" => {
+                        assert_eq!(body["method"], "getapplicationlog");
+                        assert_eq!(body["params"], json!(["0xabc"]));
+                        let executions = if op == "slow" {
+                            json!([])
+                        } else {
+                            json!([{"trigger":"Application","vmstate":vm}])
+                        };
+                        return json!({"jsonrpc":"2.0","id":1,"result":{"txid":"0xabc","executions":executions}}).to_string();
+                    }
+                    "completed" | "faulted" => {
+                        assert_eq!(body["p_data"]["tx_hash"], "0xabc");
+                        assert_eq!(body["p_data"]["vm_state"], vm);
+                        job["status"] = if op == "completed" {
+                            json!("completed")
+                        } else {
+                            json!("dead_letter")
+                        };
+                    }
+                    "no_update" => job["status"] = json!("completed"),
+                    "retry" => job["status"] = json!("retry_scheduled"),
+                    _ => panic!("unexpected operation {op}"),
+                }
+                job.to_string()
+            },
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, Router::new().fallback(route))
+                .await
+                .unwrap()
+        });
+        let result = tokio::task::spawn_blocking(move || {
+            visit(
+                &config,
+                "neo_n3",
+                &RelayerHttpTransport::with_timeout_ms(2000),
+            )
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert_eq!(*calls.lock().unwrap(), expected, "{result:?}");
+        result.unwrap()["status"].clone()
+    }
+
+    #[tokio::test]
+    async fn feed_recovery_observes_the_original_hash_without_reading_prices() {
+        let signed =
+            json!({"chain":"neo_n3","tx_hash":"0xabc","raw":"fixture","request_id":"feed"});
+        let prepared = |value: Value| json!({"prepared":{"content_base64":neo_os_core::base64::encode_standard(value.to_string().as_bytes())}});
+        let mut confirmed = prepared(json!({"signed_delivery":signed}));
+        confirmed["signed"] = signed.clone();
+        assert_eq!(
+            visit_feed(
+                confirmed,
+                "HALT",
+                &["claim", "renew", "slow", "ready", "completed"]
+            )
+            .await,
+            "completed"
+        );
+        assert_eq!(
+            visit_feed(
+                prepared(json!({"signed_delivery":signed})),
+                "FAULT",
+                &["claim", "renew", "signed", "slow", "ready", "faulted"]
+            )
+            .await,
+            "terminal"
+        );
+        assert_eq!(
+            visit_feed(
+                prepared(json!({"no_update":true})),
+                "",
+                &["claim", "renew", "no_update"]
+            )
+            .await,
+            "completed"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_feed_decision_cannot_trigger_replanning() {
+        assert_eq!(
+            visit_feed(
+                json!({"prepared":{"signed_delivery":{"chain":"neo_n3"},"no_update":true}}),
+                "",
+                &["claim", "renew", "retry"]
+            )
+            .await,
+            "retry_scheduled"
+        );
+    }
+
+    #[tokio::test]
+    async fn feed_baseline_parse_failure_schedules_retry_for_the_claimed_generation() {
+        assert_eq!(
+            visit_feed(json!({}), "", &["claim", "renew", "feed_baseline", "retry"]).await,
+            "retry_scheduled"
+        );
     }
 }

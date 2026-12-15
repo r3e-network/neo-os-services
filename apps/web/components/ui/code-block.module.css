@@ -1,0 +1,127 @@
+.block {
+  background: #f8f9fd;
+  margin: 1.3rem 0;
+  border: 1px solid var(--border-dim);
+  border-radius: var(--ns-radius-md);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.header,
+.info,
+.actions,
+.actions button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.header {
+  padding: 0.35rem 0.8rem;
+  border-bottom: 1px solid var(--border-dim);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  background: white;
+}
+.info {
+  flex: 1 1 7rem;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.65rem;
+  overflow-wrap: anywhere;
+}
+.info span {
+  text-transform: uppercase;
+  font: 700 0.71rem/1.35 var(--font-mono);
+  color: #5140ae;
+  background: #f0eeff;
+  padding: 0.25rem 0.45rem;
+  border-radius: 0.4rem;
+}
+.block .info strong {
+  font-size: 0.85rem;
+  font-weight: 660;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+.actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.actions button {
+  justify-content: center;
+  min-height: 44px;
+  min-width: 5rem;
+  background: transparent;
+  color: #5140ae;
+  border: 0;
+  border-radius: var(--ns-radius-sm);
+  padding: 0.4rem 0.6rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.81rem;
+  font-weight: 650;
+  gap: 0.35rem;
+}
+.actions button:hover {
+  background: #f3f1ff;
+}
+.actions button:focus-visible {
+  outline: 2px solid var(--accent-purple);
+  outline-offset: 1px;
+}
+.actions button[data-copied='true'] {
+  color: #076548;
+  background: #e2f9ee;
+}
+.source {
+  display: flex;
+  overflow: auto;
+  gap: 0.9rem;
+  padding: 1rem;
+}
+.block .source pre,
+.block .source pre code,
+.numbers {
+  font: normal 0.84rem/1.65 var(--font-mono);
+  color: var(--text-primary);
+  background: transparent !important;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow: visible;
+}
+.block .source pre {
+  flex: 1;
+  min-width: 0;
+}
+.numbers {
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+  border-right: 1px solid var(--border-dim);
+  padding-right: 0.85rem;
+}
+.block .numbers + pre,
+.block .numbers + pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+@media (max-width: 640px) {
+  .source {
+    padding: 0.8rem;
+  }
+  .block .source pre,
+  .block .source pre code,
+  .numbers {
+    font-size: 0.8rem;
+  }
+  .header {
+    padding: 0.45rem 0.6rem;
+  }
+}

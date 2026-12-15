@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { resolveCapability, resolveRouteName, listCapabilityFeatures } =
-  await import('./capabilities.js');
+const {
+  resolveCapability,
+  resolveRouteName,
+  listCapabilityFeatures,
+  listRuntimeCapabilityFeatures,
+} = await import('./capabilities.js');
 
 // ---------------------------------------------------------------------------
 // Path-based resolution
@@ -179,4 +183,61 @@ test('resolveCapability attaches workflow metadata for catalog-backed routes', (
   const providers = resolveCapability('/providers');
   assert.ok(providers, 'should resolve providers capability');
   assert.equal(providers.capability.workflow, undefined);
+});
+
+test('job IDs are one bounded segment under only the known network prefixes', () => {
+  for (const path of [
+    '/compute/jobs/0',
+    '/testnet/compute/jobs/abc-123',
+    '/mainnet/compute/jobs/x_1.2:3',
+  ]) {
+    assert.equal(resolveCapability(path)?.capability.id, 'compute_jobs_id');
+  }
+  for (const path of [
+    '/a/b/compute/jobs/id',
+    '/other/compute/jobs/id',
+    '/compute/jobs/a/b',
+    '/compute/jobs/%2F',
+    '/compute/jobs/:id',
+    '/compute/jobs/' + 'a'.repeat(97),
+  ]) {
+    assert.equal(resolveCapability(path), null);
+  }
+});
+
+test('price routes require exactly one canonical symbol segment', () => {
+  for (const path of [
+    '/testnet/feeds/price/NEO-USD',
+    '/feeds/price/GAS',
+    '/mainnet/feeds/price/TWELVEDATA:BTC-USD',
+  ])
+    assert.equal(resolveCapability(path)?.capability.id, 'feeds_price_symbol');
+  for (const path of [
+    '/foreign/feeds/price/GAS',
+    '/feeds/price/:symbol',
+    '/feeds/price/F/A',
+    '/feeds/price/a:b:c',
+    '/feeds/price/NEO%2FUSD',
+  ])
+    assert.equal(resolveCapability(path), null);
+});
+
+test('legacy transactions retain Node routing and guard identities only', () => {
+  const legacy = ['txproxy/invoke', 'relay/transaction'];
+  const runtime = listRuntimeCapabilityFeatures();
+  assert.deepEqual(
+    listCapabilityFeatures().filter((name) => !runtime.includes(name)),
+    legacy
+  );
+  for (const prefix of ['', '/testnet', '/mainnet']) {
+    for (const feature of legacy) {
+      const route = prefix + '/' + feature;
+      assert.equal(resolveRouteName(route), feature.replace('/', '_'));
+      assert.equal(resolveCapability(route, { action: 'oracle_feed' }).matchedBy, 'path');
+    }
+  }
+  assert.equal(resolveCapability('/other', { action: 'txproxy_invoke' }), null);
+  assert.equal(resolveRouteName('/other', { action: 'relay_transaction' }), 'relay_transaction');
+  assert.equal(resolveRouteName('/other/txproxy/invoke'), '');
+  assert.equal(resolveRouteName('/other/relay/transaction'), '');
 });

@@ -1,6 +1,6 @@
 import { isAuthorizedWorkflowRequest } from '@/lib/control-plane-auth';
 import { sendHeartbeat } from '@/lib/heartbeat';
-import { fulfillNeoN3RequestViaBackend } from '@/lib/neo-control-plane';
+import { LegacyTxProxyUnavailable, fulfillNeoN3RequestViaBackend } from '@/lib/neo-control-plane';
 import { badRequest } from '@/lib/api-helpers';
 import { resolveRequestNetwork } from '@/lib/request-network';
 import { findHostSignerMaterialPaths } from '@/lib/host-key-guard';
@@ -13,6 +13,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function resolveErrorStatus(error: unknown) {
+  if (error instanceof LegacyTxProxyUnavailable) return 503;
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.toLowerCase();
   if (normalized.includes('request not found')) return 400;

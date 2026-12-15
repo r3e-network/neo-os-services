@@ -1,10 +1,16 @@
-'use client';
-
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSlug from 'rehype-slug';
 import { CodeBlock } from './CodeBlock';
+import { publicDocSlugs } from '@/lib/docs-navigation';
+
+const articles = new Set(publicDocSlugs());
+
+function documentLink(href?: string) {
+  const match = href?.match(/^(?:\.\/)?([A-Za-z0-9_-]+)\.md(#.*)?$/);
+  return match && articles.has(match[1]) ? '/docs/r/' + match[1] + (match[2] ?? '') : href;
+}
 
 interface MarkdownRendererProps {
   content: string;
@@ -17,22 +23,32 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, rehypeSlug]}
         components={{
-          code({ inline, className, children, ...props }: any) {
-            const match = /language-(\w+)/.exec(className || '');
-            const codeString = String(children).replace(/\n$/, '');
-
-            if (!inline && match) {
-              return <CodeBlock code={codeString} language={match[1]} />;
-            } else if (!inline) {
-              return <CodeBlock code={codeString} language="text" />;
+          // react-markdown represents a fenced block as pre > code. Inline
+          // code must remain phrasing content inside headings, links and text.
+          pre({ node, children, ...props }) {
+            const child = node?.children[0];
+            if (
+              node?.children.length === 1 &&
+              child?.type === 'element' &&
+              child.tagName === 'code'
+            ) {
+              const text = child.children[0];
+              if (text?.type === 'text' && child.children.length === 1) {
+                const classes = child.properties.className;
+                const language = Array.isArray(classes)
+                  ? classes.find((value) => String(value).startsWith('language-'))
+                  : undefined;
+                return (
+                  <CodeBlock
+                    code={text.value.replace(/\n$/, '')}
+                    language={language ? String(language).slice(9) : 'text'}
+                  />
+                );
+              }
             }
-            return (
-              <code className={className} {...props}>
-                {children}
-              </code>
-            );
+            return <pre {...props}>{children}</pre>;
           },
-          table({ children, ...props }) {
+          table({ node: _node, children, ...props }) {
             return (
               <div
                 style={{
@@ -51,7 +67,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               </div>
             );
           },
-          th({ children, ...props }) {
+          th({ node: _node, children, ...props }) {
             return (
               <th
                 style={{
@@ -71,7 +87,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               </th>
             );
           },
-          td({ children, ...props }) {
+          td({ node: _node, children, ...props }) {
             return (
               <td
                 style={{
@@ -86,10 +102,10 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               </td>
             );
           },
-          a({ children, href, ...props }) {
+          a({ node: _node, children, href, ...props }) {
             return (
               <a
-                href={href}
+                href={documentLink(href)}
                 style={{
                   color: 'var(--neo-green)',
                   textDecoration: 'none',
@@ -101,7 +117,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               </a>
             );
           },
-          img({ src, alt, ...props }) {
+          img({ node: _node, src, alt, ...props }) {
             return (
               <img
                 src={src}

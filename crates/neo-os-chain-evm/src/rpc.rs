@@ -104,10 +104,12 @@ impl<T: HttpTransport> EvmRpcClient<T> {
     /// `withNeoXReadFailover`: run the raw eth_* call across the URL list,
     /// failing over only on transport errors.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, NeoXCallError> {
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        const REQUEST_ID: u64 = 1;
+        let body = json!({"jsonrpc": "2.0", "id": REQUEST_ID, "method": method, "params": params})
+            .to_string();
         let mut last_transport_error: Option<TransportError> = None;
         for url in &self.urls {
-            let (status, raw) = match self.transport.post(url, &body.to_string()) {
+            let (status, raw) = match self.transport.post(url, &body) {
                 Ok(res) => res,
                 Err(error) => {
                     last_transport_error = Some(TransportError(error));
@@ -120,7 +122,7 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                 last_transport_error = Some(TransportError(format!("rpc answered {status}")));
                 continue;
             }
-            let parsed: Value = match serde_json::from_str(&raw) {
+            let mut parsed: Value = match serde_json::from_str(&raw) {
                 Ok(value) => value,
                 Err(error) => {
                     last_transport_error =
@@ -128,6 +130,15 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                     continue;
                 }
             };
+            // Some adapters omit the envelope ID. An explicit mismatch
+            // cannot be an answer to this call, even if it looks successful.
+            if parsed
+                .get("id")
+                .is_some_and(|id| id.as_u64() != Some(REQUEST_ID))
+            {
+                last_transport_error = Some(TransportError("RPC response ID mismatch".into()));
+                continue;
+            }
             if let Some(error) = parsed.get("error") {
                 let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
                 let message = error
@@ -149,8 +160,8 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                     "code {code}: {message}"
                 ))));
             }
-            if let Some(result) = parsed.get("result") {
-                return Ok(result.clone());
+            if let Some(result) = parsed.get_mut("result") {
+                return Ok(result.take());
             }
             last_transport_error = Some(TransportError("RPC omitted result and error".into()));
         }
@@ -242,6 +253,11 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                     "eth_getTransactionReceipt omitted status".into(),
                 ))
             })?;
+        if status > 1 {
+            return Err(NeoXCallError::Deterministic(DeterministicError(format!(
+                "eth_getTransactionReceipt returned invalid status {status}"
+            ))));
+        }
         let block_number = value
             .get("blockNumber")
             .and_then(parse_hex_quantity)
@@ -270,10 +286,10 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                 "EVM receipt timeout must be positive".into(),
             )));
         }
-        let started = waiter.now_ms();
+        let deadline = waiter.now_ms().saturating_add(timeout_ms);
         loop {
             if let Some(receipt) = self.transaction_receipt(tx_hash)? {
-                if receipt.status != 1 {
+                if receipt.status == 0 {
                     return Err(NeoXCallError::Deterministic(DeterministicError(format!(
                         "EVM transaction {tx_hash} reverted in block {} (status {})",
                         receipt.block_number, receipt.status
@@ -281,13 +297,18 @@ impl<T: HttpTransport> EvmRpcClient<T> {
                 }
                 return Ok(receipt);
             }
-            if waiter.now_ms().saturating_sub(started) >= timeout_ms {
-                return Err(NeoXCallError::Transport(TransportError(format!(
-                    "timed out waiting for EVM transaction {tx_hash} receipt"
-                ))));
+            let remaining = deadline.saturating_sub(waiter.now_ms());
+            if remaining == 0 {
+                break;
             }
-            waiter.sleep(Duration::from_millis(1_000));
+            waiter.sleep(Duration::from_millis(remaining.min(1000)));
+            if waiter.now_ms() >= deadline {
+                break;
+            }
         }
+        Err(NeoXCallError::Transport(TransportError(format!(
+            "timed out waiting for EVM transaction {tx_hash} receipt"
+        ))))
     }
 
     /// `eth_call` to a contract method: data is the full calldata hex.
@@ -355,11 +376,13 @@ impl<T: HttpTransport> EvmRpcClient<T> {
         calldata_bytes.extend_from_slice(&id_word);
         let calldata = format!("0x{}", neo_os_core::hex_encode(&calldata_bytes));
         let res = self.eth_call(oracle_contract, &calldata)?;
-        decode_get_request_tuple(&res).map(Some).ok_or_else(|| {
-            NeoXCallError::Deterministic(DeterministicError(format!(
-                "getRequest({request_id}) returned an unresolved ABI response"
-            )))
-        })
+        decode_get_request_tuple(&res, request_id)
+            .map(Some)
+            .ok_or_else(|| {
+                NeoXCallError::Deterministic(DeterministicError(format!(
+                    "getRequest({request_id}) returned an unresolved ABI response"
+                )))
+            })
     }
 
     /// Scan requests sequentially in [from_id, to_id].
@@ -384,7 +407,7 @@ impl<T: HttpTransport> EvmRpcClient<T> {
     }
 }
 
-fn decode_get_request_tuple(bytes: &[u8]) -> Option<Value> {
+fn decode_get_request_tuple(bytes: &[u8], expected_id: u64) -> Option<Value> {
     // getRequest returns one dynamic struct. ABI return values are themselves
     // a tuple, so the first word is the struct's offset, not its request id.
     // Both the historical 13-field and current fee-extended 15-field Request
@@ -424,7 +447,7 @@ fn decode_get_request_tuple(bytes: &[u8]) -> Option<Value> {
             neo_os_core::hex_encode(&bytes[start + 12..start + 32])
         )
     };
-    let dynamic_bytes = |word_start: usize| -> Option<Vec<u8>> {
+    let dynamic_bytes = |word_start: usize| -> Option<&[u8]> {
         if bytes[word_start..word_start + 24]
             .iter()
             .any(|byte| *byte != 0)
@@ -444,28 +467,27 @@ fn decode_get_request_tuple(bytes: &[u8]) -> Option<Value> {
         }
         let len = usize::try_from(u64_at(offset)).ok()?;
         let end = start.checked_add(len)?;
-        if bytes.len() < end {
-            return None;
-        }
-        Some(bytes[start..end].to_vec())
+        bytes.get(start..end)
     };
-    let dynamic_string = |word_start: usize| -> Option<String> {
-        let raw = dynamic_bytes(word_start)?;
-        String::from_utf8(raw).ok()
-    };
+    let dynamic_string = |word_start: usize| std::str::from_utf8(dynamic_bytes(word_start)?).ok();
 
+    // A well-formed but stale tuple cannot satisfy another request. Stop
+    // before decoding the dynamic fields or advancing a contiguous scan.
     let id = u64_at(0);
+    if id != expected_id {
+        return None;
+    }
     let app_id = dynamic_string(32)?;
     let module_id = dynamic_string(64)?;
     let operation = dynamic_string(96)?;
-    let payload = format!("0x{}", neo_os_core::hex_encode(&dynamic_bytes(128)?));
+    let payload = format!("0x{}", neo_os_core::hex_encode(dynamic_bytes(128)?));
     let requester = address_at(160);
     let callback_contract = address_at(192);
     let status = bytes[224 + 31] as u64;
     let created_at = u64_at(256);
     let fulfilled_at = u64_at(288);
     let success = bytes[320 + 31] != 0;
-    let result_bytes = format!("0x{}", neo_os_core::hex_encode(&dynamic_bytes(352)?));
+    let result_bytes = format!("0x{}", neo_os_core::hex_encode(dynamic_bytes(352)?));
     let error_text = dynamic_string(384)?;
 
     Some(json!({

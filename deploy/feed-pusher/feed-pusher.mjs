@@ -133,9 +133,13 @@ export function planFeedUpdate(
       return { push: false, round: cur.round, ts: cur.ts, rejected: 'deviation_spike' };
     }
   }
-  const recent = cur.round > 0 && now - cur.round < maxStaleSec;
+  // Round IDs are sequence numbers. Only the timestamp carries Unix seconds.
+  const recent = cur.ts > 0 && cur.ts <= now && now - cur.ts < maxStaleSec;
   const unchanged =
     cur.price > 0 && (Math.abs(newPrice - cur.price) / cur.price) * 10000 < thresholdBps;
+  // Rewriting a flat quote cannot repair a future timestamp without rewinding it.
+  if (unchanged && cur.ts > now)
+    return { push: false, round: cur.round, ts: cur.ts, rejected: 'future_timestamp' };
   if (recent && unchanged) return { push: false, round: cur.round, ts: cur.ts };
   return { push: true, round: Math.max(cur.round + 1, now), ts: Math.max(cur.ts, now) };
 }
@@ -546,7 +550,7 @@ export function enclaveDroppedStalePairs(plannedPairs, enclavePairs, onchainStat
     const record = onchainState[symbol];
     if (!record) continue;
     const age = now - Number(record.timestamp || 0);
-    if (Number.isFinite(age) && age > staleSec) dropped.push({ symbol, age_seconds: age });
+    if (Number.isFinite(age) && age >= staleSec) dropped.push({ symbol, age_seconds: age });
   }
   return dropped;
 }
@@ -1746,7 +1750,7 @@ export async function pushNeoN3(prices, now) {
     if (!plan.push) {
       if (plan.rejected)
         log(
-          `[neo-n3] ⚠️ rejected ${s} ${plan.rejected}: src=${prices[s]} on-chain=${c.price} (set MAX_DEVIATION_BPS=0 to override a real flash move)`
+          `[neo-n3] ⚠️ rejected ${s} ${plan.rejected}: src=${prices[s]} on-chain=${c.price} ts=${c.ts} now=${now}`
         );
       skipped++;
       skippedPairs.push(storagePairName(s));
@@ -2027,7 +2031,7 @@ async function pushNeoX(prices, now) {
     if (!plan.push) {
       if (plan.rejected)
         log(
-          `[neox] ⚠️ rejected ${s} ${plan.rejected}: src=${prices[s]} on-chain=${onchainState[s].price} (set MAX_DEVIATION_BPS=0 to override a real flash move)`
+          `[neox] ⚠️ rejected ${s} ${plan.rejected}: src=${prices[s]} on-chain=${onchainState[s].price} ts=${onchainState[s].ts} now=${now}`
         );
       skipped++;
       continue;

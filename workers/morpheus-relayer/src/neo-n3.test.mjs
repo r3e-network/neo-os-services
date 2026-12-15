@@ -376,6 +376,7 @@ function buildBlockFixture(blockSpec) {
   const appLogByTx = {};
   for (const [height, txs] of Object.entries(blockSpec)) {
     blockByHeight[Number(height)] = {
+      index: Number(height),
       tx: txs.map((_, index) => ({ txid: `0xtx${height}_${index}` })),
     };
     txs.forEach((notifications, index) => {
@@ -391,7 +392,7 @@ function stubBlockScanRpc(fixture, calls) {
     calls.push({ method: body.method, params: body.params });
     if (body.method === 'getblock') {
       const height = Number(body.params?.[0]);
-      const result = fixture.blockByHeight[height] || { tx: [] };
+      const result = fixture.blockByHeight[height] || { index: height, tx: [] };
       return {
         ok: true,
         status: 200,
@@ -404,7 +405,10 @@ function stubBlockScanRpc(fixture, calls) {
       if (notifications === 'TRANSPORT') {
         throw new Error(`transport boom for ${txHash}`);
       }
-      const result = { executions: [{ notifications: notifications || [] }] };
+      const result = {
+        txid: txHash,
+        executions: [{ vmstate: 'HALT', notifications: notifications || [] }],
+      };
       return {
         ok: true,
         status: 200,
@@ -495,6 +499,7 @@ function indexedNotificationRow(notification) {
     block_index: 100,
     notification_index: 0,
     txid: '0xindexed',
+    vm_state: 'HALT',
     event_name: notification.eventname,
     state_json: { value: notification.state.value },
   };
@@ -678,4 +683,182 @@ test('confirmNeoN3FulfillExecution still throws (never resolves) on a confirmed 
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+test('n3index scopes historical reads to 200 heights and follows every notification page', async () => {
+  const seen = [];
+  const events = await withStubbedFetch(
+    async (url, options) => {
+      const params = new URL(url).searchParams;
+      const heights = params.get('block_index')?.slice(4, -1).split(',').map(Number);
+      assert.ok(heights && heights.length <= 200);
+      assert.equal(options.headers.prefer, 'count=exact');
+      const offset = Number(params.get('offset'));
+      const limit = Number(params.get('limit'));
+      seen.push([heights[0], heights.at(-1), offset]);
+      if (heights[0] === 300) return Response.json([]);
+      const count = 2501;
+      const rows = Array.from({ length: Math.min(count - offset, limit) }, (_, i) => ({
+        ...indexedNotificationRow(queuedNotification(offset + i + 1)),
+        notification_index: offset + i,
+        network: 'testnet',
+        contract_hash: ORACLE_CONTRACT,
+      }));
+      return Response.json(rows, {
+        headers: {
+          'Content-Range': `items ${offset}-${offset + rows.length - 1}/${count}`,
+        },
+      });
+    },
+    () => scanNeoN3OracleRequestsViaN3Index(n3IndexConfig(), 100, 300)
+  );
+  assert.equal(events.length, 2501);
+  assert.deepEqual(
+    events.map((e) => e.logIndex),
+    Array.from({ length: 2501 }, (_, i) => i)
+  );
+  assert.deepEqual(seen, [
+    ...[0, 500, 1000, 1500, 2000, 2500].map((offset) => [100, 299, offset]),
+    [300, 300, 0],
+  ]);
+});
+
+test('n3index refuses corrupt, incomplete, duplicate or unrelated pages before advancing', async () => {
+  const row = indexedNotificationRow(queuedNotification(2));
+  for (const makeResponse of [
+    () => new Response('broken'),
+    () => Response.json({ data: [] }),
+    () => Response.json([row, row]),
+    () => Response.json([{ ...row, network: 'mainnet' }]),
+    () => Response.json([{ ...row, contract_hash: '0xwrong' }]),
+    () => Response.json([{ ...row, block_index: 101 }]),
+    () => Response.json([{ ...row, notification_index: null }]),
+    () => Response.json([row], { headers: { 'Content-Range': 'items 1-1/2' } }),
+    () => Response.json([], { headers: { 'Content-Range': 'items */2501' } }),
+  ]) {
+    await withStubbedFetch(makeResponse, () =>
+      assert.rejects(scanNeoN3OracleRequestsViaN3Index(n3IndexConfig(), 100, 100), /n3index/)
+    );
+  }
+});
+
+test('n3index honors a server page smaller than the requested limit and detects changed totals', async () => {
+  const row = indexedNotificationRow(queuedNotification(1));
+  for (const changed of [true, false]) {
+    const run = () =>
+      withStubbedFetch(
+        async (url) => {
+          const offset = Number(new URL(url).searchParams.get('offset'));
+          assert.ok(offset <= 1);
+          return Response.json([{ ...row, notification_index: 1 - offset }], {
+            status: 206,
+            headers: { 'Content-Range': `${offset}-${offset}/${changed && offset ? 3 : 2}` },
+          });
+        },
+        () => scanNeoN3OracleRequestsViaN3Index(n3IndexConfig(), 100, 100)
+      );
+    if (changed) await assert.rejects(run(), /n3index/);
+    else
+      assert.deepEqual(
+        (await run()).map((e) => e.logIndex),
+        [0, 1]
+      );
+  }
+});
+
+test('block scanning skips FAULT and retries incomplete blocks or unrelated execution logs', async (t) => {
+  const config = blockScanConfig(1);
+  const txid = '0x' + 'b'.repeat(64);
+  const block = { index: 100, tx: [{ hash: txid }] };
+  const good = { vmstate: 'HALT', notifications: [queuedNotification(3)] };
+  const log = {
+    txid,
+    executions: [{ vmstate: 'FAULT', notifications: [queuedNotification(2)] }, good],
+  };
+  let currentBlock = block;
+  let currentLog = log;
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { id, method } = JSON.parse(init.body);
+    calls.push(method);
+    const result = method === 'getblock' ? currentBlock : currentLog;
+    return Response.json({ jsonrpc: '2.0', id, result });
+  });
+  const scan = () => scanNeoN3OracleRequests(config, 100, 100);
+  assert.deepEqual(
+    (await scan()).map((e) => e.requestId),
+    ['3']
+  );
+  for (const invalid of [
+    null,
+    {},
+    { ...block, index: 101 },
+    { ...block, tx: [{}] },
+    { ...block, tx: [...block.tx, ...block.tx] },
+  ]) {
+    calls.length = 0;
+    currentBlock = invalid;
+    await assert.rejects(scan(), /getblock/);
+    assert.deepEqual(calls, ['getblock']);
+  }
+  currentBlock = block;
+  for (const invalid of [
+    null,
+    {},
+    { ...log, txid: '0xother' },
+    { txid, executions: [] },
+    ...[
+      {},
+      { vmstate: 'HALT' },
+      { ...good, vmstate: 'pending' },
+      { ...good, exception: 'fault' },
+    ].map((execution) => ({ txid, executions: [execution] })),
+  ]) {
+    currentLog = invalid;
+    await assert.rejects(scan(), /getapplicationlog/);
+  }
+});
+
+test('block scanning only promotes a provider after validating response and block identities', async (t) => {
+  const cfg = blockScanConfig(1);
+  cfg.neo_n3.rpcUrls = ['https://second.invalid', 'https://third.invalid'];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url);
+    return Response.json({
+      jsonrpc: '2.0',
+      id: calls.length === 1 ? 2 : 1,
+      result: { index: calls.length === 2 ? 99 : 100, tx: [] },
+    });
+  });
+  assert.deepEqual(await scanNeoN3OracleRequests(cfg, 100, 100), []);
+  assert.equal(calls.length, 3);
+  assert.equal(cfg.neo_n3.rpcUrl, 'https://third.invalid');
+});
+
+test('n3index counts failed rows towards the page offset without returning them as requests', async (t) => {
+  const row = indexedNotificationRow(queuedNotification(42));
+  const offsets = [];
+  const replies = [
+    Response.json([{ ...row, vm_state: 'FAULT', state_json: null }], {
+      headers: { 'Content-Range': '0-0/2' },
+    }),
+    Response.json([{ ...row, notification_index: 1 }], { headers: { 'Content-Range': '1-1/2' } }),
+    Response.json([{ ...row, vm_state: '' }]),
+    Response.json([{ ...row, vm_state: undefined }]),
+    Response.json([row], { status: 206, headers: { 'Content-Range': '0-0/*' } }),
+  ];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    offsets.push(new URL(url).searchParams.get('offset'));
+    return replies.shift();
+  });
+  const scan = () => scanNeoN3OracleRequestsViaN3Index(n3IndexConfig(), 100, 100);
+  assert.deepEqual(
+    (await scan()).map((e) => e.requestId),
+    ['42']
+  );
+  assert.deepEqual(offsets, ['0', '1']);
+  await assert.rejects(scan(), /execution state/);
+  await assert.rejects(scan(), /execution state/);
+  await assert.rejects(scan(), /unproven/);
 });

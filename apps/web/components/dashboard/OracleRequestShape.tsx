@@ -54,10 +54,10 @@ export function OracleRequestShape({
   onGeneratePackage,
 }: OracleRequestShapeProps) {
   return (
-    <div className="card-industrial stagger-2" style={{ padding: '0' }}>
+    <div className="card-industrial workflow-panel stagger-2" style={{ padding: '0' }}>
       <div
         style={{
-          padding: '1.5rem',
+          padding: 'var(--workflow-padding, 1.5rem)',
           borderBottom: '1px solid var(--border-dim)',
           background: 'rgba(83, 58, 253, 0.045)',
         }}
@@ -77,7 +77,14 @@ export function OracleRequestShape({
         </h3>
       </div>
 
-      <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div
+        style={{
+          padding: 'var(--workflow-padding, 1.5rem)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '1rem',
+        }}
+      >
         <div className="grid grid-2" style={{ gap: '1rem' }}>
           <div className="form-group">
             <label className="form-label" htmlFor="oracle-request-mode">

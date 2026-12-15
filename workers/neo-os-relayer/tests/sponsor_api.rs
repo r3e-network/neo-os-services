@@ -622,6 +622,7 @@ fn a_retry_of_an_unknown_submission_never_pays_a_second_time() {
     assert_eq!(first.code, SponsorCode::SubmissionUnknown);
     assert_eq!(second.code, SponsorCode::SubmissionUnknown);
     assert_eq!(first.journal_id, second.journal_id);
+    assert_eq!(first.tx_hash, second.tx_hash);
     assert_eq!(rig.journal.reserves(), 1);
     assert_eq!(rig.submit.signs(), 1);
     assert_eq!(rig.submit.broadcasts(), 2);
@@ -1087,6 +1088,11 @@ fn submission_unknown_is_answered_with_202_and_the_journal_id() {
     assert_eq!(response.status, 202);
     assert_eq!(response.body["code"], "SUBMISSION_UNKNOWN");
     assert!(response.body["journal_id"].as_str().unwrap().len() > 8);
+    let job = rig
+        .journal
+        .job(response.body["journal_id"].as_str().unwrap());
+    assert_eq!(response.body["tx_hash"], job.journal["signed"]["tx_hash"]);
+    assert_eq!(response.body["vm_state"], Value::Null);
 }
 
 #[test]
@@ -1174,4 +1180,641 @@ fn the_intent_method_is_derived_from_the_script_inside_the_envelope() {
 // the type here keeps the import honest.
 fn _response_shape(response: ApiResponse) -> (u16, Value) {
     (response.status, response.body)
+}
+
+// Exercise the production submitter with the exact signed row from the
+// journal double. All wire responses come from this in-memory queue.
+struct BroadcastNode {
+    calls: Mutex<Vec<(String, String, Option<u64>)>>,
+    replies: Mutex<std::collections::VecDeque<Value>>,
+}
+
+impl BroadcastNode {
+    fn new(replies: Vec<Value>) -> Self {
+        Self {
+            calls: Mutex::default(),
+            replies: Mutex::new(replies.into()),
+        }
+    }
+    fn reply(&self, body: &str, timeout: Option<u64>) -> Result<(u16, String), String> {
+        let req: Value = serde_json::from_str(body).unwrap();
+        self.calls.lock().unwrap().push((
+            req["method"].as_str().unwrap().into(),
+            req["params"][0].as_str().unwrap().into(),
+            timeout,
+        ));
+        let result = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected RPC");
+        if result == "timeout" {
+            return Err("response lost".into());
+        }
+        Ok((
+            200,
+            json!({"jsonrpc":"2.0","id":1,"result":result}).to_string(),
+        ))
+    }
+    fn submitter(&self, nodes: usize) -> neo_os_relayer::sponsor_submit::ChainSubmit<&Self, &Self> {
+        use neo_os_chain_n3::{
+            custody::{CustodyClient, CustodyConnection},
+            rpc::NeoRpcClient,
+            tx::CustodySigner,
+        };
+        neo_os_relayer::sponsor_submit::ChainSubmit {
+            custody: CustodyClient::new(
+                self,
+                CustodyConnection::new("https://unused.example".into(), "fixture".into(), None)
+                    .unwrap(),
+            ),
+            signer: CustodySigner {
+                key_id: String::new(),
+                public_key: String::new(),
+                script_hash: String::new(),
+                address: String::new(),
+            },
+            rpc: NeoRpcClient::new(
+                self,
+                (0..nodes)
+                    .map(|n| format!("https://rpc{n}.example"))
+                    .collect(),
+                false,
+            )
+            .unwrap(),
+            confirm_attempts: 4,
+            confirm_wait_ms: 500,
+            wait: Box::new(|_| panic!("not an accepted send")),
+        }
+    }
+}
+
+impl neo_os_chain_n3::HttpTransport for BroadcastNode {
+    fn post(&self, _: &str, body: &str) -> Result<(u16, String), String> {
+        self.reply(body, None)
+    }
+    fn post_with_timeout(&self, _: &str, body: &str, ms: u64) -> Result<(u16, String), String> {
+        self.reply(body, Some(ms))
+    }
+    fn get(&self, _: &str) -> Result<(u16, String), String> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn a_late_receipt_completes_a_resumed_submission_without_broadcasting_again() {
+    for (state, code) in [
+        ("HALT", SponsorCode::Confirmed),
+        ("FAULT", SponsorCode::Faulted),
+    ] {
+        let rig = Rig::new();
+        let req = request("late-receipt", &standard_envelope_hex());
+        let prior = accepted(rig.api(true).submit(Some(&principal()), &req));
+        let signed = rig.journal.job(&prior.journal_id).signed().unwrap();
+        let node = BroadcastNode::new(vec![
+            json!({"txid":signed.tx_hash,"executions":[{"vmstate":state}]}),
+        ]);
+        let api = SponsorApi {
+            settings: settings(true),
+            journal: rig.journal.clone(),
+            submit: Arc::new(node.submitter(1)),
+        };
+        let outcome = accepted(api.submit(Some(&principal()), &req));
+        assert_eq!(outcome.code, code);
+        assert_eq!(outcome.tx_hash, signed.tx_hash);
+        assert!(
+            !outcome.replayed,
+            "the journal did not yet hold this answer"
+        );
+        assert_eq!(outcome.journal_id, prior.journal_id);
+        assert_eq!(rig.submit.signs(), 1);
+        assert!(accepted(api.submit(Some(&principal()), &req)).replayed);
+        let calls = node.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "getapplicationlog");
+        assert_eq!(calls[0].1, signed.tx_hash);
+        assert!(matches!(calls[0].2, Some(1..=1000)));
+    }
+}
+
+#[test]
+fn lost_broadcast_response_and_backup_refusal_only_settle_on_exact_execution() {
+    let signed = SignedTx {
+        tx_hash: "0x123".into(),
+        raw_base64: "fixture".into(),
+    };
+    for (log, expected) in [
+        (
+            json!({"txid":"0x123","executions":[{"vmstate":"FAULT"}]}),
+            confirmed("0x123", "FAULT"),
+        ),
+        (
+            json!({"txid":"0x123","executions":[{"vmstate":"HALT"}]}),
+            confirmed("0x123", "HALT"),
+        ),
+        (
+            json!({"txid":"0xabc","executions":[{"vmstate":"HALT"}]}),
+            SubmitOutcome::Unknown,
+        ),
+    ] {
+        let node = BroadcastNode::new(vec![
+            json!("timeout"),
+            json!(false),
+            json!({"executions":[{"vmstate":"HALT"}]}),
+            log,
+        ]);
+        assert_eq!(node.submitter(2).broadcast_and_confirm(&signed), expected);
+        let calls = node.calls.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert!(calls[..2]
+            .iter()
+            .all(|(m, arg, ms)| m == "sendrawtransaction" && arg == "fixture" && ms.is_none()));
+        assert!(calls[2..]
+            .iter()
+            .all(|(m, arg, ms)| m == "getapplicationlog"
+                && arg == "0x123"
+                && matches!(ms, Some(1..=1000))));
+    }
+    let node = BroadcastNode::new(vec![json!(false)]);
+    assert!(matches!(
+        node.submitter(1).broadcast_and_confirm(&signed),
+        SubmitOutcome::Rejected(_)
+    ));
+}
+
+#[test]
+fn refusing_a_resend_does_not_disprove_the_original_broadcast() {
+    let rig = Rig::new();
+    let req = request("refused-resend", &standard_envelope_hex());
+    let prior = accepted(rig.api(true).submit(Some(&principal()), &req));
+    let signed = rig.journal.job(&prior.journal_id).signed().unwrap();
+    let node = BroadcastNode::new(vec![json!({"executions":[]}), json!(false)]);
+    let api = SponsorApi {
+        settings: settings(true),
+        journal: rig.journal.clone(),
+        submit: node.submitter(1),
+    };
+    let result = accepted(api.submit(Some(&principal()), &req));
+    assert_eq!(result.code, SponsorCode::SubmissionUnknown);
+    assert_eq!(result.tx_hash, signed.tx_hash);
+    assert_eq!(result.vm_state, None);
+    assert_eq!(node.calls.lock().unwrap()[1].1, signed.raw_base64);
+}
+
+// Unlike FakeJournal, the real store excludes terminal, leased and deferred
+// jobs from claim. Carry its wire rows through the production DB adapter.
+struct ReplayStore {
+    row: &'static str,
+    calls: Trace,
+}
+
+impl neo_os_relayer_store::HttpTransport for ReplayStore {
+    fn request(
+        &self,
+        method: &str,
+        url: &str,
+        _: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Result<(u16, String), String> {
+        assert_eq!(method, "POST");
+        let op = url.split("/rpc/morpheus_delivery_").nth(1).unwrap();
+        push(&self.calls, op);
+        let body: Value = serde_json::from_str(body.unwrap()).unwrap();
+        let result = match op {
+            "sponsor_reserve" => {
+                let txid = &body["p_intent"]["tx_hash"];
+                let mut journal = json!({"signed":{"tx_hash":txid,"raw":"synthetic"}});
+                let status = match self.row {
+                    "halt" | "mismatch" | "truncated" | "contradiction" | "bad-exception" => {
+                        journal["receipt"] = json!({"vm_state":"HALT","tx_hash":txid});
+                        if self.row == "mismatch" {
+                            journal["receipt"]["tx_hash"] = json!("foreign");
+                        }
+                        if self.row == "truncated" {
+                            journal["receipt"] = Value::Null;
+                        }
+                        if self.row == "bad-exception" {
+                            journal["receipt"]["exception"] = json!(true);
+                        }
+                        if self.row == "contradiction" {
+                            journal["receipt"]["vm_state"] = json!("FAULT");
+                        }
+                        "completed"
+                    }
+                    "fault" => {
+                        journal["receipt"] = json!({"vm_state":"FAULT","tx_hash":txid});
+                        "dead_letter"
+                    }
+                    "other-signature" => {
+                        journal["signed"]["tx_hash"] = json!("other");
+                        "broadcast_unknown"
+                    }
+                    "unleased" => {
+                        journal = json!({});
+                        "queued"
+                    }
+                    "in-flight" => "signed",
+                    "deferred" => "broadcast_unknown",
+                    "manual" => "reconcile_required",
+                    _ => unreachable!(),
+                };
+                json!({"job_key":"reserved-key","generation":3,"attempts":1,
+                       "event":{"kind":"sponsor","payload":body["p_intent"]},
+                       "journal":journal,"status":status,"kind":"sponsor","contract":body["p_contract"],"chain":"neo_n3"})
+            }
+            "sponsor_claim" => {
+                assert_eq!(body["p_job"], "reserved-key");
+                assert_eq!(body["p_account"], display(&FEE_PAYER));
+                assert_eq!(body["p_network"], "testnet");
+                assert_eq!(body["p_owner"], "worker");
+                Value::Null
+            }
+            "claim" => Value::Null, // generic claim has no way to bind this request
+            _ => panic!("unexpected write during replay: {op}"),
+        };
+        Ok((200, result.to_string()))
+    }
+}
+
+fn replay_from_db(row: &'static str) -> (ApiResponse, Vec<String>) {
+    use neo_os_relayer::sponsor_api::DbSponsorJournal;
+    use neo_os_relayer_store::{SupabaseClient, SupabaseConfig};
+    let calls = new_trace();
+    let send = FakeSubmit::new(new_trace());
+    let api = SponsorApi {
+        settings: settings(true),
+        journal: DbSponsorJournal {
+            client: SupabaseClient::new(
+                ReplayStore {
+                    row,
+                    calls: calls.clone(),
+                },
+                SupabaseConfig::new("https://store.invalid", "fixture", "testnet"),
+            ),
+            account_scope: display(&FEE_PAYER),
+            owner: "worker".into(),
+            lease_ms: 30000,
+        },
+        submit: send,
+    };
+    let response = handle(
+        &api,
+        &SponsorHttpRequest {
+            principal: Some(principal()),
+            idempotency_key: Some("db-replay".into()),
+            body: json!({"envelope_hex":standard_envelope_hex()}).to_string(),
+        },
+    );
+    assert_eq!(api.submit.signs(), 0);
+    assert_eq!(api.submit.broadcasts(), 0);
+    (response, trace_of(&calls))
+}
+
+#[test]
+fn db_terminal_replay_does_not_claim_another_job() {
+    for (row, code, state) in [
+        ("halt", "SPONSOR_CONFIRMED", "HALT"),
+        ("fault", "SPONSOR_FAULTED", "FAULT"),
+    ] {
+        let (res, calls) = replay_from_db(row);
+        assert_eq!(res.status, 200, "{res:?}");
+        assert_eq!(res.body["code"], code);
+        assert_eq!(res.body["vm_state"], state);
+        assert_eq!(res.body["replayed"], true);
+        assert_eq!(calls, ["sponsor_reserve"]);
+    }
+    for row in [
+        "mismatch",
+        "truncated",
+        "contradiction",
+        "other-signature",
+        "bad-exception",
+    ] {
+        let (res, calls) = replay_from_db(row);
+        assert_eq!(res.status, 500, "{row}");
+        assert!(res.body.get("vm_state").is_none());
+        assert_eq!(calls, ["sponsor_reserve"]);
+    }
+}
+
+#[test]
+fn db_deferred_or_leased_signed_job_preserves_the_pending_identity() {
+    for row in ["deferred", "in-flight", "manual"] {
+        let (res, calls) = replay_from_db(row);
+        assert_eq!(res.status, 202, "{res:?}");
+        assert_eq!(res.body["code"], "SUBMISSION_UNKNOWN");
+        assert_eq!(res.body["journal_id"], "reserved-key");
+        let expected =
+            neo_os_core::n3_tx::parse_unsigned_tx(&hex::decode(standard_envelope_hex()).unwrap())
+                .unwrap()
+                .hash_display();
+        assert_eq!(res.body["tx_hash"], expected);
+        assert_eq!(res.body["vm_state"], Value::Null);
+        assert_eq!(res.body["replayed"], true);
+        if row == "manual" {
+            assert_eq!(calls, ["sponsor_reserve"]);
+        } else {
+            assert_eq!(calls, ["sponsor_reserve", "sponsor_claim"]);
+        }
+    }
+    let (res, calls) = replay_from_db("unleased");
+    assert_eq!(res.status, 500);
+    assert_eq!(calls, ["sponsor_reserve", "sponsor_claim"]);
+}
+
+// The send outlives its lease. Exercise the real journal adapter with a
+// deterministic sequence of RPC replies, without a clock or a network.
+struct ExpiringLease {
+    row: Mutex<Value>,
+    scenario: &'static str,
+    calls: Trace,
+}
+
+impl neo_os_relayer_store::HttpTransport for ExpiringLease {
+    fn request(
+        &self,
+        _: &str,
+        url: &str,
+        _: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Result<(u16, String), String> {
+        let mut row = self.row.lock().unwrap();
+        let req: Value = serde_json::from_str(body.unwrap()).unwrap();
+        let op = url.split("/rpc/morpheus_delivery_").nth(1).unwrap();
+        if op != "sponsor_reserve" {
+            assert_eq!(req["p_job"], "original");
+        }
+        match op {
+            "sponsor_reserve" => {
+                push(&self.calls, "reserve");
+                *row = json!({"job_key":"original","generation":0,"attempts":0,
+                    "event":{"kind":"sponsor","payload":req["p_intent"]},
+                    "journal":{},"status":"queued","kind":"sponsor",
+                    "contract":req["p_contract"],"chain":"neo_n3"});
+            }
+            "sponsor_claim" => {
+                assert_eq!(req["p_network"], "testnet");
+                assert_eq!(req["p_account"], display(&FEE_PAYER));
+                let generation = row["generation"].as_u64().unwrap() + 1;
+                assert!(generation <= 2, "unbounded lease recovery");
+                push(&self.calls, format!("claim:{generation}"));
+                if generation == 1 {
+                    row["attempts"] = json!(1);
+                    row["status"] = json!("processing");
+                } else {
+                    match self.scenario {
+                        "held" | "other-completed" | "other-faulted" | "wrong-job"
+                        | "bad-receipt" | "missing-signature" | "conflict" => {
+                            return Ok((200, "null".into()))
+                        }
+                        "wrong-bytes" => row["journal"]["signed"]["raw"] = json!("other"),
+                        "wrong-hash" => row["journal"]["signed"]["tx_hash"] = json!("other"),
+                        "wrong-intent" => row["event"]["payload"]["method"] = json!("other"),
+                        _ => {}
+                    }
+                    row["status"] = json!("broadcast_unknown");
+                }
+                if self.scenario == "intervening" && generation == 2 {
+                    // A second worker took the job and lost its own lease.
+                    row["generation"] = json!(3);
+                } else if self.scenario != "stale" || generation == 1 {
+                    row["generation"] = json!(generation);
+                }
+            }
+            "transition" => {
+                let action = req["p_op"].as_str().unwrap();
+                let generation = req["p_generation"].as_u64().unwrap();
+                push(&self.calls, format!("{action}:{generation}"));
+                assert_eq!(req["p_generation"], row["generation"]);
+                if action == "prepared" || action == "signed" {
+                    if !(action == "signed" && self.scenario == "unsigned") {
+                        row["journal"][action] = req["p_data"].clone();
+                        row["status"] = json!(action);
+                        return Ok((200, row.to_string()));
+                    }
+                } else if self.scenario == "other-error" {
+                    return Ok((
+                        400,
+                        json!({"code":"22023","message":"invalid receipt"}).to_string(),
+                    ));
+                } else if generation >= 2 && self.scenario != "twice" {
+                    if action == "retry" {
+                        row["status"] = json!("broadcast_unknown");
+                    } else {
+                        assert_eq!(
+                            row["journal"]["signed"]["tx_hash"],
+                            req["p_data"]["tx_hash"]
+                        );
+                        row["journal"]["receipt"] = req["p_data"].clone();
+                        row["status"] = json!(if action == "completed" {
+                            "completed"
+                        } else {
+                            "dead_letter"
+                        });
+                    }
+                    return Ok((200, row.to_string()));
+                }
+                return Ok((
+                    404,
+                    json!({"code":"P0002","message":"delivery lease lost"}).to_string(),
+                ));
+            }
+            "lookup" => {
+                push(&self.calls, "lookup");
+                match self.scenario {
+                    "other-completed" | "other-faulted" | "bad-receipt" | "conflict" => {
+                        let fault = matches!(self.scenario, "other-faulted" | "conflict");
+                        row["status"] = json!(if fault { "dead_letter" } else { "completed" });
+                        row["journal"]["receipt"] = json!({
+                            "vm_state": if fault { "FAULT" } else { "HALT" },
+                            "tx_hash":row["journal"]["signed"]["tx_hash"]
+                        });
+                        if self.scenario == "bad-receipt" {
+                            row["journal"]["receipt"]["tx_hash"] = json!("other");
+                        }
+                    }
+                    "wrong-job" => row["job_key"] = json!("other"),
+                    "missing-signature" => row["journal"] = json!({}),
+                    _ => {}
+                }
+            }
+            _ => panic!("unplanned RPC {op}"),
+        }
+        Ok((200, row.to_string()))
+    }
+}
+
+struct SlowSubmit {
+    trace: Trace,
+    outcome: &'static str,
+}
+
+impl SponsorSubmit for SlowSubmit {
+    fn sign(&self, envelope: &str) -> Result<SignedTx, String> {
+        push(&self.trace, "sign");
+        let tx = neo_os_core::n3_tx::parse_unsigned_tx(&hex::decode(envelope).unwrap()).unwrap();
+        Ok(SignedTx {
+            tx_hash: tx.hash_display(),
+            raw_base64: "fixture".into(),
+        })
+    }
+
+    fn broadcast_and_confirm(&self, signed: &SignedTx) -> SubmitOutcome {
+        push(&self.trace, "broadcast");
+        match self.outcome {
+            "unknown" => SubmitOutcome::Unknown,
+            "rejected" => SubmitOutcome::Rejected("refused".into()),
+            state => confirmed(&signed.tx_hash, state),
+        }
+    }
+}
+
+fn after_expiry(scenario: &'static str, outcome: &'static str) -> (ApiResponse, Vec<String>) {
+    use neo_os_relayer::sponsor_api::DbSponsorJournal;
+    use neo_os_relayer_store::{SupabaseClient, SupabaseConfig};
+    let calls = new_trace();
+    let api = SponsorApi {
+        settings: settings(true),
+        journal: DbSponsorJournal {
+            client: SupabaseClient::new(
+                ExpiringLease {
+                    row: Mutex::new(Value::Null),
+                    scenario,
+                    calls: calls.clone(),
+                },
+                SupabaseConfig::new("https://store.invalid", "fixture", "testnet"),
+            ),
+            account_scope: display(&FEE_PAYER),
+            owner: "worker".into(),
+            lease_ms: 3000,
+        },
+        submit: SlowSubmit {
+            trace: calls.clone(),
+            outcome,
+        },
+    };
+    let response = handle(
+        &api,
+        &SponsorHttpRequest {
+            principal: Some(principal()),
+            idempotency_key: Some("expiry".into()),
+            body: json!({"envelope_hex":standard_envelope_hex()}).to_string(),
+        },
+    );
+    if response.status < 300 {
+        let tx =
+            neo_os_core::n3_tx::parse_unsigned_tx(&hex::decode(standard_envelope_hex()).unwrap())
+                .unwrap();
+        assert_eq!(response.body["journal_id"], "original");
+        assert_eq!(response.body["tx_hash"], tx.hash_display());
+        assert_eq!(response.body["replayed"], false);
+    }
+    let trace = trace_of(&calls);
+    assert_eq!(trace.iter().filter(|e| e.as_str() == "sign").count(), 1);
+    assert_eq!(
+        trace.iter().filter(|e| e.as_str() == "broadcast").count(),
+        usize::from(scenario != "unsigned")
+    );
+    (response, trace)
+}
+
+#[test]
+fn expired_lease_recovers_only_the_signed_outcome_once() {
+    for (state, op, code) in [
+        ("HALT", "completed", "SPONSOR_CONFIRMED"),
+        ("FAULT", "faulted", "SPONSOR_FAULTED"),
+        ("unknown", "retry", "SUBMISSION_UNKNOWN"),
+    ] {
+        let (res, calls) = after_expiry("free", state);
+        assert_eq!(
+            res.status,
+            if state == "unknown" { 202 } else { 200 },
+            "{res:?}"
+        );
+        assert_eq!(res.body["code"], code);
+        assert_eq!(
+            res.body["vm_state"],
+            if state == "unknown" {
+                Value::Null
+            } else {
+                json!(state)
+            }
+        );
+        assert_eq!(
+            calls,
+            [
+                "reserve",
+                "claim:1",
+                "prepared:1",
+                "sign",
+                "signed:1",
+                "broadcast",
+                &format!("{op}:1"),
+                "claim:2",
+                &format!("{op}:2")
+            ]
+        );
+    }
+}
+
+#[test]
+fn expired_lease_reads_the_winning_receipt_or_returns_pending() {
+    for scenario in ["held", "twice", "other-completed", "other-faulted"] {
+        let (res, calls) = after_expiry(
+            scenario,
+            if scenario == "held" {
+                "HALT"
+            } else {
+                "unknown"
+            },
+        );
+        assert_eq!(calls.last().unwrap(), "lookup");
+        match scenario {
+            "other-completed" => assert_eq!(res.body["code"], "SPONSOR_CONFIRMED"),
+            "other-faulted" => assert_eq!(res.body["code"], "SPONSOR_FAULTED"),
+            _ => {
+                assert_eq!(res.status, 202);
+                assert_eq!(res.body["code"], "SUBMISSION_UNKNOWN");
+                assert_eq!(res.body["vm_state"], Value::Null);
+            }
+        }
+    }
+}
+
+#[test]
+fn expired_lease_never_reuses_inconsistent_or_uncommitted_evidence() {
+    for scenario in [
+        "wrong-job",
+        "wrong-intent",
+        "wrong-bytes",
+        "wrong-hash",
+        "bad-receipt",
+        "missing-signature",
+        "stale",
+        "conflict",
+        "unsigned",
+        "other-error",
+    ] {
+        let (res, calls) = after_expiry(scenario, "HALT");
+        assert_eq!(res.status, 500, "{scenario}: {res:?}");
+        assert!(res.body.get("vm_state").is_none());
+        assert!(!calls.iter().any(|s| s == "completed:2"));
+        assert_eq!(
+            calls.iter().any(|s| s == "claim:2"),
+            !matches!(scenario, "unsigned" | "other-error")
+        );
+    }
+}
+
+#[test]
+fn expired_lease_rejection_cannot_exclude_another_workers_send() {
+    let (refused, _) = after_expiry("free", "rejected");
+    assert_eq!(refused.status, 502);
+    assert_eq!(refused.body["code"], "SPONSOR_SEND_REFUSED");
+    let (res, calls) = after_expiry("intervening", "rejected");
+    assert_eq!(res.status, 202, "{res:?}");
+    assert_eq!(res.body["code"], "SUBMISSION_UNKNOWN");
+    assert_eq!(res.body["vm_state"], Value::Null);
+    assert_eq!(calls.last().unwrap(), "retry:3");
 }

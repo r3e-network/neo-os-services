@@ -1,10 +1,14 @@
 import { Zap, ArrowRight, Terminal } from 'lucide-react';
 import Link from 'next/link';
 import { CodeBlock } from '@/components/ui/CodeBlock';
-import { NETWORKS } from '@/lib/onchain-data';
+import {
+  getNetworkPageConfig,
+  type NetworkPageProps,
+} from '@/components/dashboard/networkSelection';
 
-export default function DocsQuickstart() {
-  const exampleConsumer = NETWORKS.neo_n3.exampleConsumer || NETWORKS.neo_n3.callbackConsumer;
+export default async function DocsQuickstart(props: NetworkPageProps) {
+  const network = await getNetworkPageConfig(props);
+  const exampleConsumer = network.callbackConsumer;
 
   return (
     <div className="fade-in">
@@ -85,8 +89,8 @@ export default function DocsQuickstart() {
 
       <h2>Step 1: Understand the Data Flow</h2>
       <p>
-        The Morpheus network requires an asynchronous request-callback pattern. You must implement a
-        callback function in your contract to receive the response.
+        Read results asynchronously from the kernel inbox. To receive results in your own contract
+        instead, implement a callback as shown below.
       </p>
 
       <h2>Step 2: Seal Your Parameters (Off-Chain)</h2>
@@ -100,8 +104,12 @@ export default function DocsQuickstart() {
         language="javascript"
         title="Encrypt Parameters"
         code={`// 1. Fetch TEE Public Key
-const res = await fetch("/api/oracle/public-key");
-const { public_key } = await res.json();
+const res = await fetch("/api/oracle/public-key?network=${network.networkKey}");
+if (!res.ok) throw new Error("Oracle key lookup failed");
+const { available, public_key, source } = await res.json();
+if (!available || !public_key || source?.network !== "${network.networkKey}") {
+  throw new Error("Oracle key unavailable for ${network.name}");
+}
 
 // 2. Your confidential injection payload
 const secrets = {
@@ -120,15 +128,16 @@ const encryptedBlob = await encryptJsonWithOraclePublicKey(public_key, JSON.stri
 
       <h2>Step 3: Submit On-Chain Request</h2>
       <p>
-        Build a JSON payload, then pass that payload bytestring to the Oracle contract. On Neo N3
-        the request currently costs <code>0.01 GAS</code> of prepaid credit.
+        Check the current {network.name} request fee in the{' '}
+        <Link href={`/explorer?network=${network.networkKey}`}>Workbench</Link>. Fund the Oracle
+        credit before sending your JSON payload to the contract.
       </p>
 
       <CodeBlock
         language="csharp"
-        title={`MyOracleConsumer.cs (${NETWORKS.neo_n3.name})`}
-        code={`// ${NETWORKS.neo_n3.name} Oracle: ${NETWORKS.neo_n3.oracle}
-// NeoNS alias: ${NETWORKS.neo_n3.domains.oracle}
+        title={`MyOracleConsumer.cs (${network.name})`}
+        code={`// ${network.name} Oracle: ${network.oracleContract}
+// NeoNS alias: ${network.oracleDomain}
 
 public static BigInteger FetchPrivateData(ByteString encryptedBlob)
 {
@@ -217,7 +226,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
               letterSpacing: 0,
             }}
           >
-            Zero-Code Testing ({NETWORKS.neo_n3.environmentLabel})
+            Zero-Code Testing ({network.label})
           </h4>
         </div>
         <p
@@ -229,7 +238,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
           }}
         >
           You don&apos;t need to write or deploy your own contract-specific callback bridge to test
-          Morpheus. The selected {NETWORKS.neo_n3.name} optional example callback adapter is{' '}
+          Morpheus. The selected {network.name} optional example callback adapter is{' '}
           <code
             style={{
               color: 'var(--neo-green)',
@@ -255,7 +264,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
         >
           <strong>1. Submit Request:</strong> Generate your JSON payload using the{' '}
           <strong>Dashboard Oracle Builder</strong>. Then, invoke <code>request</code> on the shared
-          kernel contract (<code>{NETWORKS.neo_n3.oracle}</code>) directly using NeoLine or Neo-CLI:
+          kernel contract (<code>{network.oracleContract}</code>) directly using NeoLine or Neo-CLI:
         </p>
         <ul
           style={{
@@ -277,8 +286,8 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
             Arg 4 (String): <code>"onOracleResult"</code> for the compatibility adapter path
           </li>
           <li style={{ marginTop: '0.5rem' }}>
-            <strong style={{ color: 'var(--text-primary)' }}>Fee:</strong> Attach exactly{' '}
-            <code>0.01 GAS</code> to the transaction invocation.
+            The Oracle deducts the request fee from prepaid credit. Check that the credit covers the
+            current fee before calling <code>request</code>.
           </li>
         </ul>
         <p
@@ -298,7 +307,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
 
       <div className="grid grid-2" style={{ gap: '1.5rem', marginTop: '4rem' }}>
         <Link
-          href="/docs/templates"
+          href={`/docs/templates?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none', transition: 'border-color 0.2s' }}
         >
@@ -321,7 +330,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
           </p>
         </Link>
         <Link
-          href="/docs/api-reference"
+          href={`/docs/api-reference?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none', transition: 'border-color 0.2s' }}
         >
@@ -343,7 +352,7 @@ async function waitForRequestId(rpcClient, txid, timeoutMs = 90000) {
           </p>
         </Link>
         <Link
-          href="/docs/compute"
+          href={`/docs/compute?network=${network.networkKey}`}
           className="card-industrial"
           style={{ padding: '2rem', textDecoration: 'none', transition: 'border-color 0.2s' }}
         >
