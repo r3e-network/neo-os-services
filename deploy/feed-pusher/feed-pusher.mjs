@@ -54,7 +54,9 @@ import {
 
 // ── Shared config ────────────────────────────────────────────────────────────
 const TD_KEY = process.env.TD_KEY;
-const USE_MULTI_SOURCE = /^(1|true|yes|on)$/i.test(String(process.env.USE_MULTI_SOURCE || '').trim());
+const USE_MULTI_SOURCE = /^(1|true|yes|on)$/i.test(
+  String(process.env.USE_MULTI_SOURCE || '').trim()
+);
 const THRESHOLD_BPS = Number(process.env.THRESHOLD_BPS || 10);
 const MAX_STALE_SEC = Number(process.env.MAX_STALE_SEC || 1800);
 // Price-sanity guard: reject a candidate price that deviates from the existing
