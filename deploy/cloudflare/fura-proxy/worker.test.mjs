@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import worker from './worker.mjs';
 
@@ -77,4 +78,58 @@ test('Fura removes misleading denial diagnostics from other responses', async t 
     assert.equal(await response.text(), 'original');
     mock.mock.restore();
   }
+});
+
+const clientUrl = 'https://fura.neoos.network/sdk/python/1.0/neoos_fura.py';
+
+test('GET and HEAD serve the pinned Fura 1.0 attachment without contacting the origin', async (t) => {
+  const origin = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected origin request'));
+  const get = await worker.fetch(new Request(clientUrl));
+  const head = await worker.fetch(new Request(clientUrl, { method: 'HEAD' }));
+  assert.equal(origin.mock.callCount(), 0);
+  assert.equal(get.status, 200);
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null);
+  assert.deepEqual([...head.headers], [...get.headers]);
+  assert.equal(get.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(get.headers.get('content-disposition'), 'attachment; filename="neoos_fura.py"');
+  assert.equal(get.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(get.headers.get('cache-control'), /no-transform/);
+  const file = Buffer.from(await get.arrayBuffer());
+  assert.equal(file.length, 6520);
+  const digest = createHash('sha256').update(file).digest();
+  assert.equal(
+    digest.toString('hex'),
+    '662b8b5ff1dc1dfde1fd13c5c02e27dd2063354a701f6b653f88a44f5781707b'
+  );
+  assert.equal(get.headers.get('repr-digest'), `sha-256=:${digest.toString('base64')}:`);
+});
+
+test('the download leaves other hosts, URLs, HTTP methods and cancellations alone', async (t) => {
+  const origin = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(null, { status: 204 })
+  );
+  const requests = [
+    new Request(clientUrl.replace('fura.', 'indexer.')),
+    new Request(clientUrl.replace('https:', 'http:')),
+    new Request(clientUrl + '/'),
+    new Request(clientUrl + '?download'),
+    new Request(clientUrl.replace('1.0/', '1.1/')),
+    ...['POST', 'PUT', 'OPTIONS', 'DELETE', 'PATCH'].map(
+      (method) => new Request(clientUrl, { method })
+    ),
+  ];
+  for (const request of requests) {
+    const response = await worker.fetch(request);
+    assert.equal(response.status, 204);
+    const forwarded = origin.mock.calls.at(-1).arguments[0];
+    const { pathname, search } = new URL(request.url);
+    assert.equal(forwarded.url, 'https://api.n3index.dev' + pathname + search);
+    assert.equal(forwarded.method, request.method);
+  }
+  const cancelled = await worker.fetch(new Request(clientUrl, { signal: AbortSignal.abort() }));
+  assert.equal(cancelled.status, 499);
+  assert.equal(origin.mock.callCount(), requests.length);
 });
