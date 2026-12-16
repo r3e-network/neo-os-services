@@ -39,3 +39,42 @@ test('Fura proxy does not allow a caller-controlled upstream', async () => {
   }
   assert.equal(new URL(seenUrl).origin, 'https://api.n3index.dev');
 });
+
+test('Fura identifies forwarded denials without masking errors or changing client identity', async t => {
+  const marker = 'x-neoos-fura-upstream-status';
+  const agent = 'neo-os-fura-test/1.0';
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('denied', {
+      status: 403,
+      headers: { [marker]: 'incorrect', 'cache-control': 'no-store' },
+    })
+  );
+  for (const host of ['fura.neoos.network', 'indexer.neoos.network']) {
+    const response = await worker.fetch(
+      new Request(`https://${host}/mainnet/status`, {
+        headers: { 'user-agent': agent },
+      })
+    );
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get(marker), '403');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(await response.text(), 'denied');
+    const upstream = fetchMock.mock.calls.at(-1).arguments[0];
+    assert.equal(upstream.headers.get('user-agent'), agent);
+  }
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test('Fura removes misleading denial diagnostics from other responses', async t => {
+  const marker = 'x-neoos-fura-upstream-status';
+  for (const status of [200, 401, 429, 503]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () =>
+      new Response('original', { status, headers: { [marker]: '403' } })
+    );
+    const response = await worker.fetch(new Request('https://fura.neoos.network/mainnet/status'));
+    assert.equal(response.status, status);
+    assert.equal(response.headers.has(marker), false);
+    assert.equal(await response.text(), 'original');
+    mock.mock.restore();
+  }
+});
