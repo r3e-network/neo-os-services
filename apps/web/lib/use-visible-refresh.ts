@@ -104,21 +104,40 @@ export function cancelled(signal: AbortSignal) {
   return signal.aborted && signal.reason?.name !== 'TimeoutError';
 }
 
+// Hidden monitors can cross many quote deadlines. Recompute once with the
+// current wall clock on return, without replaying every missed transition.
+export function watchVisibleDeadline(until: number, expire: (now: number) => void) {
+  if (!Number.isFinite(until)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function dispose() {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', check);
+  }
+  function check() {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now < until) {
+      // A large backward clock shift can exceed the signed timer range.
+      // Re-check later instead of spinning on a clamped 1 ms timeout.
+      timer = setTimeout(check, Math.min(until - now, 2_147_483_647));
+      return;
+    }
+    dispose();
+    expire(now);
+  }
+  document.addEventListener('visibilitychange', check);
+  check();
+  return dispose;
+}
+
 // Warn on the first budget transition even if another probe is still
 // running. Expiration never adds an upstream request or resets filters.
 export function useSnapshotExpired(until?: number) {
   const [expiredAt, setExpiredAt] = useState<number>();
   useEffect(() => {
     if (until === undefined) return;
-    const check = () => {
-      if (Date.now() >= until) setExpiredAt(until);
-    };
-    const timer = setTimeout(check, Math.max(0, until - Date.now()));
-    document.addEventListener('visibilitychange', check);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
+    return watchVisibleDeadline(until, () => setExpiredAt(until));
   }, [until]);
   return until !== undefined && (expiredAt === until || Date.now() >= until);
 }

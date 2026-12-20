@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NetworkKey } from '@/lib/networks';
-import { cancelled, useVisibleRefresh } from '@/lib/use-visible-refresh';
+import { cancelled, useVisibleRefresh, watchVisibleDeadline } from '@/lib/use-visible-refresh';
 import type { DstackInfo, LiveQuote, OnchainStateBody } from '@/lib/dashboard-types';
 import { ErrorArt } from '@/components/illustrations';
 import {
@@ -187,22 +187,13 @@ export function OverviewTab({ network, setOutput }: OverviewTabProps) {
 
   const refresh = useVisibleRefresh(loadState, MONITOR_INTERVAL_MS, 15000);
   // The quote map is stable while typing, focusing the window or refreshing.
-  // Reclassify only at an expiry boundary, including a backgrounded timer.
   useEffect(() => {
-    if (!snapshot || !Number.isFinite(snapshot.nextCheck)) return;
-    const check = () => {
-      const now = Date.now();
-      if (now < snapshot.nextCheck) return;
+    if (!snapshot) return;
+    return watchVisibleDeadline(snapshot.nextCheck, (now) => {
       setSnapshot((latest) =>
         latest === snapshot ? snapshotAt(snapshot.quotes, snapshot.generatedAt, now) : latest
       );
-    };
-    const timer = setTimeout(check, Math.max(0, snapshot.nextCheck - Date.now()));
-    document.addEventListener('visibilitychange', check);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
+    });
   }, [snapshot]);
 
   const oracleState = onchainState?.neo_n3?.oracle || null;

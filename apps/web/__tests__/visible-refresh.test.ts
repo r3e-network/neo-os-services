@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { startVisibleRefresh } from '@/lib/use-visible-refresh';
+import { startVisibleRefresh, watchVisibleDeadline } from '@/lib/use-visible-refresh';
 
 function visibility(hidden: boolean) {
   Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
@@ -101,4 +101,76 @@ it('starts deferred while hidden and retries timed out reads even if a late resp
   visibility(false);
   expect(run).toHaveBeenCalledTimes(2);
   timer.dispose();
+});
+
+it('pauses local expiry while hidden and reports the current time once on return', () => {
+  const expire = vi.fn();
+  const start = Date.now();
+  const dispose = watchVisibleDeadline(start + 1000, expire);
+  vi.advanceTimersByTime(250);
+  visibility(true);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(32_750);
+  expect(expire).not.toHaveBeenCalled();
+  visibility(false);
+  visibility(true);
+  visibility(false);
+  expect(expire).toHaveBeenCalledExactlyOnceWith(start + 33_000);
+  expect(vi.getTimerCount()).toBe(0);
+  dispose?.();
+});
+
+it('preserves the original expiry through short switches and disposes hidden views', () => {
+  const start = Date.now();
+  const expire = vi.fn();
+  visibility(true);
+  const dispose = watchVisibleDeadline(start + 1000, expire);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(400);
+  visibility(false);
+  vi.advanceTimersByTime(599);
+  expect(expire).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(expire).toHaveBeenCalledExactlyOnceWith(start + 1000);
+  dispose?.();
+
+  const leave = watchVisibleDeadline(start + 2000, expire);
+  visibility(true);
+  leave?.();
+  vi.advanceTimersByTime(1000);
+  visibility(false);
+  expect(expire).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not spin if the deadline moves beyond the platform timer range', () => {
+  const expire = vi.fn();
+  const timer = vi.spyOn(globalThis, 'setTimeout');
+  const wall = Date.now();
+  const dispose = watchVisibleDeadline(wall + 2_147_484_647, expire);
+  try {
+    expect(timer).toHaveBeenLastCalledWith(expect.any(Function), 2_147_483_647);
+    vi.advanceTimersByTime(2_147_483_647);
+    expect(timer).toHaveBeenLastCalledWith(expect.any(Function), 1000);
+    expect(expire).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(expire).toHaveBeenCalledExactlyOnceWith(wall + 2_147_484_647);
+  } finally {
+    dispose?.();
+    timer.mockRestore();
+  }
+});
+
+it('re-arms an early timer after a backward clock correction and ignores infinite deadlines', () => {
+  const start = Date.now();
+  const expire = vi.fn();
+  watchVisibleDeadline(Infinity, expire);
+  expect(vi.getTimerCount()).toBe(0);
+  const dispose = watchVisibleDeadline(start + 1000, expire);
+  vi.setSystemTime(start - 500);
+  vi.advanceTimersByTime(1000);
+  expect(expire).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(500);
+  expect(expire).toHaveBeenCalledExactlyOnceWith(start + 1000);
+  dispose?.();
 });
