@@ -80,10 +80,10 @@
           "sha256": "f82c185bafedc85f908d6b1453780690df6613d952311b66176c64290e3a49ae"
         },
         "deploy/cloudflare/morpheus-edge-gateway/wrangler.meshmini.toml": {
-          "sha256": "dced8af44aa82666025d287d1d9095cfc5c0f0f9feeba0b1f150a8ee269edb9e"
+          "sha256": "47e225f685ffb8adec6b47e81b3a62f3a01ec87e8e60cf460da01177a02c3a84"
         },
         "deploy/evm/deploy.mjs": {
-          "sha256": "15f69d2ef3d1ba28e578c6c574085e0468624e8cba7dc570e9f090ddc54f3518"
+          "sha256": "874ac456653dc27f66a7307e02064375c27047693117febec8b01307390f230d"
         },
         "deploy/evm/neox-fulfiller.env.example": {
           "sha256": "6009b0f66c06c34fc91a61f6ecf8a0ceed6412018f2cfa7ede92cab576e32f85"
@@ -101,13 +101,13 @@
           "sha256": "2dea010a821377f57329afbe96fe040fcff3400e9bc791234e4775c8586a4abb"
         },
         "deploy/feed-pusher/feed-pusher.env.example": {
-          "sha256": "c83598f571bcdbb7b3532c2fa0ac40ecfb97a14d40f0ab38e639e78b31ff5dad"
+          "sha256": "e4fa4b7be96c5dd257b324cc4df405ea0b92c99231bb0021b1a65e5e0da31372"
         },
         "deploy/feed-pusher/feed-pusher.mjs": {
-          "sha256": "c22a79697666c5425fde30ac85051dee88ebaf32136cb33446fa65a16b148670"
+          "sha256": "2ae53ff737749196143737e0952a726c66741267e6bcd95cb6b29ed1357fac3b"
         },
         "deploy/feed-pusher/feed-pusher.test.mjs": {
-          "sha256": "60cae6f29bf207c16821be0b0a5b3a39ade27fe10be325cee851e4b9b5ffcf95"
+          "sha256": "8e7706a0bd2651ef10e54689de558088d16f8f79775ff357ef25b2a95130ec99"
         },
         "deploy/feed-pusher/feed-write-mode.test.mjs": {
           "sha256": "3cf46516c3d97fa56d1d72b6cc9a476fff54a0c28c6d58f236e993ff6ae57f6a"
@@ -175,10 +175,10 @@
           "sha256": "773fee918dee26f4cbf6ba73208a33bd471334f10e1712538de6779b021077ce"
         },
         "workers/morpheus-relayer/src/neo-n3.js": {
-          "sha256": "1ef793ef9eb3b4f9eb4e5d38c1c0140ebc5f897374dd9d738d3013b0fbfc3bc7"
+          "sha256": "c44483503217317b1ff2bb1bf47a868da93651fb4fb8348c4b285e1b98aa121c"
         },
         "workers/morpheus-relayer/src/neo-n3.test.mjs": {
-          "sha256": "79ed0a981c99990ada49b297f30f108cc05d6b47f20a8ded42ce6703680c3f7e"
+          "sha256": "a09c38d3883d211f953306b3b14e97923e002d1c19e596705ab7eef611ab4656"
         },
         "workers/morpheus-relayer/src/relayer-schema.test.mjs": {
           "sha256": "a4151162540ff909c19ba2e73bf2d17d9472ab4ac112ff06a837c9fbae2082cd"
@@ -190,16 +190,16 @@
           "sha256": "e333ceea4e3c768803a99e228041c8897cfc4c395827e2f89c6a70303ac68f18"
         },
         "workers/neo-os-relayer/src/sponsor.rs": {
-          "sha256": "3d925b8f2fcbce7c957211769ce5fce2635b36840831e9ab3558dbc4ddc19e41"
+          "sha256": "69e5223c9d7d45ecf0f1cd7a57e8fe6776c62d8ab85b7656f343a59f3a419d0e"
         },
         "workers/neo-os-relayer/src/sponsor_api.rs": {
-          "sha256": "46f6a3f2d748615f9f538ce669834d5714503db9998cd5aed5275c2100c30188"
+          "sha256": "d31210ed5a2b724109234f0b7d1762fdaae24be839476c6c637d5219acce88c3"
         },
         "workers/neo-os-relayer/src/sponsor_submit.rs": {
-          "sha256": "3262ae31255cb8cfc0c4d3e6989debef1abc6928723a0c33ddaf0bbae600a4cd"
+          "sha256": "dbdca1399fc1b3855c629875d14b1826cddb580b55b7f23d7f5c539a26b11128"
         },
         "workers/neo-os-relayer/tests/sponsor_api.rs": {
-          "sha256": "61b7878e909424acfb93cc16d116dcbd4bda10a91377d05748e344bd83027577"
+          "sha256": "0c39cf179db2521dd7afde83e10e3195af87714afb999725c945e56360a1dcce"
         },
         "workers/neo-os-relayer/tests/sponsor_serve_boot.rs": {
           "sha256": "cb04028dafb9bc21e9825bf6a0d4e1fbaeff1e4b90557ffbd63576129080af39"
@@ -268,7 +268,7 @@
           "sha256": "a70085818e1c75aeab890b1c4aa665bf6e356f2bc11e9cce4272465428660a24"
         },
         "workers/nitro-worker/worker.test.mjs": {
-          "sha256": "f4dd8c0613b79ac58e91bd654790fc1f02394822b94d2c40377b39484fc9b8e7"
+          "sha256": "25afade8e33bfa13bf56c0b050df68411a4bdb27feec62ba066d5e28a0ee8d7e"
         }
       }
     },
@@ -318,7 +318,7 @@
           "sha256": "353e4435f8e25e9df860fdf46092b3ca90e31b1cc073a91902dd65f417a90fd0"
         },
         "scripts/check-capability-route-parity.mjs": {
-          "sha256": "e2f2b1cf9a1a501f1f6f1e60f6f896e2f109d53bd9f73ac21bb91170f442a64f"
+          "sha256": "1adf51bcaf8bc23fd9b6cf8997d035b997006221c7fed77430422fd2eb422ec6"
         },
         "scripts/check-network-config.mjs": {
           "sha256": "a9c5096b9716ac1bea4765c53c89939d6817ba9ca3674895635e12331a809c5f"
@@ -348,7 +348,7 @@
           "sha256": "802eec63a87c7473b4c2016c59c171c006f361b8219de5e357e1e5110d472a0b"
         },
         "scripts/db-migration-paths.test.mjs": {
-          "sha256": "8be254199aec9561e00b83a8902e4add7d8b8bdb879f43f3360064d01da1c871"
+          "sha256": "4aaee94b6e99e21476555621477ec44e831b8a2eadca600c2e20bb38762ad4c7"
         },
         "scripts/dependabot_enabled.test.sh": {
           "sha256": "244f185bbf7e0da56784f2250842dbb01b85f550b7a1b80e598617842d3c3862"
@@ -383,13 +383,13 @@
       "justification": "Exact-file review of apps/web/app/api/internal/control-plane/automation-execute/route.ts, apps/web/lib/api-helpers.ts, apps/web/lib/neo-control-plane.ts, and apps/web/lib/supabase-types.ts: these production inputs implement authenticated automation dispatch, generic oracle/automation relay and Supabase bookkeeping, including read-only kernel ABI discovery for queue-lane selection, API error formatting, and generated database types. None makes an operator-controlled/random winner, recipient, payout, settlement, or other random economic-allocation decision. Transaction fees, legacy/sponsor and per-job spend controls, custody-signed relay behavior, and downstream callbacks remain separate boundaries. This non-value classification is limited to VRF/operator-predictability; it is not deployment, custody/signing, identity/authentication, secret-handling, spend, downstream economic authorization, or overall security approval.",
       "inputs": {
         "apps/web/app/api/internal/control-plane/automation-execute/route.ts": {
-          "sha256": "68316dbb7c3618812d471302123c9c1e71626e8fe77e4943e89eadda2dfbea5a"
+          "sha256": "9b7e64f37e414bb6e0f14687dbfb1059a2512f2d3f98e41da18eb60bbc77db23"
         },
         "apps/web/lib/api-helpers.ts": {
           "sha256": "3b2a2a8e0f7eb03e8d9906591525252e0f42e09ad11d072b89708a815a502014"
         },
         "apps/web/lib/neo-control-plane.ts": {
-          "sha256": "9f54b735043aa7ae37d0fa8dcc52b5e035a13815210bc47bf6cff9c864dd05f0"
+          "sha256": "299f3a4bc9a37db2314b10e1daae8b83e7aacdf918d24298e7a281baa88205af"
         },
         "apps/web/lib/supabase-types.ts": {
           "sha256": "a92ce32d396bb62769e85a1cac94d382d6c9e6118c9be8d1246b78da713c8fa0"
@@ -453,7 +453,7 @@
           "sha256": "6de119dd0f5ebda3a3cc046514d1130c5070b2ad9847a6220e50d4dbecac9435"
         },
         "apps/web/__tests__/control-plane-relay.test.ts": {
-          "sha256": "41ae81efcafedcd15afb4ab6224180a2f7043102dc133a2fa0af4439c568a9d6"
+          "sha256": "05866bc01f85760dc9c7ffae6549e6166e11180b4217a7f677c44858e3638c41"
         },
         "apps/web/__tests__/request-network.test.ts": {
           "sha256": "56c1b759a81b740190cf2217ce1b8edba7d9fda593a41b51d4b705a54e097013"
@@ -495,10 +495,10 @@
           "sha256": "98f873e9a98d9b504db50afe8888553d78369d7cc480b1d8de64b899ead32dbe"
         },
         "deploy/cloudflare/morpheus-edge-gateway/worker.test.mjs": {
-          "sha256": "92146da85e9f57595bdce6953890af85fc94ba63689bf1e56f592f90c7147bbf"
+          "sha256": "e544516b1109ff01d07af9ba6a21573f2a6b24f53e1a80808b204b2ba521bfb8"
         },
         "deploy/evm/neox-network-required.test.mjs": {
-          "sha256": "2d38607a973c1ad374133956b9ec7d77ad564beac497eb0865943451ec6cb126"
+          "sha256": "84c3b2e1913db4d5e88e8fb5eb126aed828e2894ecafd6b78f0ed201b8391534"
         },
         "deploy/nitro/enclave-server.test.mjs": {
           "sha256": "4ee540d76f78e11108a1169a855ceca9c8108bda7285531749caafdb365d513c"
@@ -516,7 +516,7 @@
           "sha256": "04e475b1e058566d110a113afef0eda939ee18cf1af0671491524e9a3c031ded"
         },
         "scripts/runtime-service-matrix.test.mjs": {
-          "sha256": "eddf1012ba51591c027efa65803a1f5b6c32ed5c35e4a0a210bf0bc6ff404e21"
+          "sha256": "91d831235b678a02a0c32f5cf116b57e0cb85dbc56119d729e44726c195d4228"
         },
         "scripts/test-host-private-chain.py": {
           "sha256": "6e266b4b7248253225ad8ba6c989c458ed628afb1d77ffc6a431ef728d966c2e"
@@ -543,13 +543,13 @@
           "sha256": "cc21eafb8a68076389903d425fc1a2aa3e27d9eb4c7c7a4e4f588846806997c0"
         },
         "workers/morpheus-relayer/src/request-processor.test.mjs": {
-          "sha256": "0842e8aa6fc1f249483242bd436e6982c4b14942fa19a31f6c1ae38935909d8a"
+          "sha256": "5f0c224b4d4164bc5e9aeb485b3211b611e91ed00a7f04c9c22c2507fce41bfd"
         },
         "workers/nitro-enclave-host/tests/unit/custody.rs": {
           "sha256": "0ccbce4ac56e3054c9d3f678cecf4e5a65ab30edb8ca633db22ea4ac7ba2ed39"
         },
         "workers/nitro-enclave-host/tests/unit/dispatch.rs": {
-          "sha256": "bfdec5533ed82f65aa1cf99d062fafea97c966926b480ba52c4da1e3a4717b52"
+          "sha256": "38f7cea1391b5ca0c49f7cebb732165c5907f0105a81d696d3e620b8d054903d"
         },
         "workers/nitro-enclave-host/tests/unit/fulfill.rs": {
           "sha256": "7c1f793a80c6dc5e87675776b1652091478f4f4104ed4f6ffd3bca134312f068"
@@ -561,7 +561,7 @@
           "sha256": "9a1ae98698d6949fa25bd60d8310b5e00f9fd9efae935c98f1beca616ce10787"
         },
         "workers/nitro-enclave-host/tests/unit/routes.rs": {
-          "sha256": "90c9a78d3ac30f0468f82a74e2731f41a0df68321e778a093fed1c42073d8085"
+          "sha256": "b03cbe366888f5cc872958b513b602d6b5cd4d0f99672accbef13d596fdd91d8"
         },
         "workers/nitro-enclave-host/tests/unit/secret_root.rs": {
           "sha256": "3991b54a38a19d3c4cfd9dab23a444607410a569244f9591b52eb19dddb97f4f"
@@ -576,16 +576,16 @@
           "sha256": "c5f7d65512e1841d08fd3236b42c9cc6a912b364df567caddb66ef1d9f27eda1"
         },
         "workers/nitro-worker/src/capabilities.test.mjs": {
-          "sha256": "81958e6018b72875b3887bc43a72228b7f9bf3d2a5ae7cd54e182df5d5f8a96c"
+          "sha256": "394c4ba37d60bdabcae52b90647f9cafe04757cde1e1b906101a7c4acda0a02e"
         },
         "workers/nitro-worker/src/oracle/vrf.test.mjs": {
           "sha256": "29c499e6237da9680a0ca1facd41567172f5174390e75ef9d20e936136068291"
         },
         "workers/nitro-worker/src/workflow.test.mjs": {
-          "sha256": "4389adbdfd562707ea22c2a92f3fdf64c8862c54c9d7fb8a0d76734b79da0d90"
+          "sha256": "96e3dc4fe5ede74bb415edb252b883e6e85ad71e59620270ea4411345a3e29f0"
         },
         "workers/nitro-enclave-host/tests/unit/feed_sign.rs": {
-          "sha256": "5a72f9b4f8e373214a4298316bda1cb112a87be3a53d70ad90a72cd96f730a99"
+          "sha256": "4c0b55745ca1987f81d16c565cf13a1ce461b5faf543e109214f904e18785628"
         },
         "workers/nitro-enclave-host/tests/unit/feed_status.rs": {
           "sha256": "42c7d4efff9115d1bdac8d96423ae5dcd5bb08d36342e7f89c9fc664c6d4014d"
@@ -594,7 +594,7 @@
           "sha256": "263f6b94a5e2493d2b5f235e1587fca5a006518985045169ae2a270c181c25d9"
         },
         "workers/nitro-enclave-host/tests/unit/support.rs": {
-          "sha256": "82436b9f7642edac75995def76f8f5febd2a830e7b1ad9feb9bbe155306f8eae"
+          "sha256": "aa4e79ae175675d9d49a0104903ed59a1388d1e1348da1425c21520e6c93c6b0"
         },
         "workers/nitro-enclave-host/tests/unit/compute_execute.rs": {
           "sha256": "1b1a06ae4d9e83e87d97661dd1fb487f8397a07426a14d257d1538e385bab3a1"
@@ -626,7 +626,7 @@
           "sha256": "f728d61361b1493a348031e735e54ca4c7964605ea5464d28eb04aebaee2a089"
         },
         "packages/shared/src/public-runtime.js": {
-          "sha256": "80a23bce39f9237ec8c97c2f06823332f417f41a8f0e843a2e21e0702d5fb70b"
+          "sha256": "6dd1a616004a2149a9ada6ba9fedcaabffac90f9a678e7fd241d12b700250cd0"
         },
         "packages/shared/src/workflow-catalog.js": {
           "sha256": "5ba653cd7cded23ab2e28aa942a122757bdbe0868be795d79791fed595ddcdd6"
@@ -706,7 +706,7 @@
           "sha256": "700e01f2e1e3025b259e3e14e1f52654dbb93605f3568ccd52a9a802d7ee7a08"
         },
         "deploy/cloudflare/morpheus-edge-gateway/worker.mjs": {
-          "sha256": "2756c8688bb1b114001783e681db31f0a48d6b2be96b91aa6cd9e297cbef2392"
+          "sha256": "2a37da5190776f15a357bfcb68298ab5422b70f1bda4d6a5263007242f4fcfbd"
         },
         "deploy/nitro/enclave-server.mjs": {
           "sha256": "6c393b32af72ee8075038d1a465fb6d1363d4bcd9caff0c4735c1068788b0637"
@@ -747,7 +747,7 @@
           "sha256": "108eb7baec8e545a7addee153d7ef3609ff959c440164e34b25e8fa31f895666"
         },
         "workers/neo-os-relayer/src/delivery.rs": {
-          "sha256": "d65cdfe782ddc0f30c2eea99faf4c6a013b6bff155e7e26d8a6d1b4603049958"
+          "sha256": "db68b933e6091c82240857c407b9bc8a90663435d04d6c4e7e1f8a379dfdb8a0"
         }
       }
     },
@@ -791,7 +791,7 @@
       "justification": "Locked dependency metadata resolves Next 15.5.28, @sentry/nextjs 10.75.2, undici 8.12.2, zod 4.6.7 and fast-uri 3.1.9, while retaining Sentry webpack plugin 5.3.0 and Rollup 4.62.2 for the declared Node range. It defines no random-output economic allocation. This classification covers lock metadata only, not the security of all resolved implementations or permission to deploy them. The non-value classification is unchanged; local npm 10.9.2 installation, production audit and focused runtime gates grant no runtime package certification or deployment approval.",
       "inputs": {
         "package-lock.json": {
-          "sha256": "7b1927392e7dc73124ec668835e2f6bb8b79f6f2e094fb0eabad2138be5dd976"
+          "sha256": "fc2a7b3b433a748589080f111e4694b288632224a6591a80830646a92a73365c"
         }
       }
     },
@@ -846,7 +846,7 @@
       "justification": "Diagnostic consumer requests randomness and inspects result fields or signatures. Its random result is not used to choose a stake, payout, reward or asset allocation. Transaction fees are not conditioned on the random output. This classification does not authorize executing the script against a live chain.",
       "inputs": {
         "scripts/runtime-service-matrix.mjs": {
-          "sha256": "10249893670eccd836c1a0530d8407661503bd2fb594082a197b5bc2e37efe77"
+          "sha256": "1e30dfe57cb78fa5087ea3ae59f6bbeaf782473c5c84f28d63c029e3d3ee949a"
         }
       }
     },
@@ -860,19 +860,19 @@
           "sha256": "6ed52895df57a1f8101eec98f7389c7dbc6db2394aa5e8a65e9d8ad2f0482dd9"
         },
         "workers/nitro-enclave-host/src/dispatch.rs": {
-          "sha256": "ddb0ebfa6e6d0f1f07f1719ac439710fa847995799682822c816a687e28a6154"
+          "sha256": "8c8d2150ffc9b80222728539493f0d7924e992042b2fbee064061af1a8945921"
         },
         "workers/nitro-enclave-host/src/fulfill.rs": {
           "sha256": "27924543a8cf3d52838cdc8b894d25d60be56b8d974340053dbe15720f7b01e7"
         },
         "workers/nitro-enclave-host/src/lib.rs": {
-          "sha256": "05704d0f6846b942f3c97f7d2ea5e1f70ec662153ef189d559d37c273c8e2cb8"
+          "sha256": "a5477cdc3df166f7a4378bbe3422efa24fe9fc8383d01ebeeab9659357632277"
         },
         "workers/nitro-enclave-host/src/paymaster.rs": {
           "sha256": "c71336eb259e2e5efacb3f791d36fbacba16ab50b1d9cfb2ccc1743e3687de5e"
         },
         "workers/nitro-enclave-host/src/routes.rs": {
-          "sha256": "0b09292b00bf8b9cf145102bb01122e88b1caf82f32be10f4054153af600ba34"
+          "sha256": "e0032f07cfe2b00fef5a02e389536d58e7737bb231417fbbf1deec9aeebab1ab"
         },
         "workers/nitro-enclave-host/src/secret_root.rs": {
           "sha256": "16c21aa54714b8cc613761d06a49e1bf68e96146c951f430510f38a64b6c0d5b"
@@ -884,10 +884,10 @@
           "sha256": "61339dbade97261c9a55c7a3a7d0f3da504d08cf8303831da9252ef732d90b9d"
         },
         "workers/nitro-enclave-host/src/bin/enclave_host.rs": {
-          "sha256": "824e7b227a8124a9fb47fb54b92e9eca277e9c8cbfde3624656c94bac49ee677"
+          "sha256": "0e8dfec00e07ffe990d0789bada1695c0a23a05bf8d8a647ce8b25ced4610ac6"
         },
         "workers/nitro-enclave-host/src/feed_sign.rs": {
-          "sha256": "98b6aa7b7934206d264628dad59d0ba8a27cd2dbe8665998c817f10fea9479fd"
+          "sha256": "2aa52d9f894f0aa7cbce0032b8ebb2f4cc27958fd3a5cad050854d66ffae629e"
         },
         "workers/nitro-enclave-host/src/feed_status.rs": {
           "sha256": "9ce7652b96b7d435decae2c0313a3d770ff40ee0b14e340475026304d4f9e372"
@@ -896,7 +896,7 @@
           "sha256": "7f0d1b64d586d22826727d3504865743269259c47446e12ae9e5f1079904c864"
         },
         "workers/nitro-enclave-host/src/state.rs": {
-          "sha256": "f5b4d88779dafca74a998b64f45f8194079ce27e7007c24398abffbde99dd1c7"
+          "sha256": "95c58ef1d7c6b309175044759425c04f2b9c9467cbdeeb2d38aefcea9769b004"
         },
         "workers/nitro-enclave-host/src/compute_execute.rs": {
           "sha256": "2d6124e6f3098dbd24e3e3a366fd9a581dc13a552d53a9c331aa4f7319b37a05"
@@ -911,7 +911,7 @@
           "sha256": "8d56545c37fb4c805431fd9406b9da14273ff3e619c23e8d048eed6226ef84e9"
         },
         "workers/nitro-enclave-host/src/oracle_read.rs": {
-          "sha256": "83f0b22cf6513680b3e8dc82bc8f0b1eddbfe59d26528049eb8c3748b237c658"
+          "sha256": "7e7c90275620c452279274dcc36c0e69f93dc018386dc61f42a43c687554808b"
         }
       }
     },
@@ -922,7 +922,7 @@
       "justification": "Compatibility generation, signing, registration and admission of random results. No result-dependent value distribution is defined by these exact files; downstream consumers still need their own review.",
       "inputs": {
         "workers/nitro-worker/src/capabilities.js": {
-          "sha256": "e0d1ab7bab04e62c837faec9f18ccf60419caf8e2b5f2b353b31b0be22de7f54"
+          "sha256": "f4ffbfe0660231aa683e182e94bcb13142eac868071ce5e6b5e32ed8b5b1f78e"
         },
         "workers/nitro-worker/src/chain/signing.js": {
           "sha256": "b3406f3e8ca49b8c300c57231a2ec5eedca925193be5340fc920f347be21b94a"
@@ -937,7 +937,7 @@
           "sha256": "976a0e22f5f9bd04791d9ccce2af3f33fd731b215bbafc0d371b1d7210379663"
         },
         "workers/nitro-worker/src/platform/request-guards.js": {
-          "sha256": "45aa88606cf7d2520a003da5c99ba4f7efd6118dfb605be1a5697748b4ee90eb"
+          "sha256": "e61470a82573557f1f4d176ec814616d38546c7fba9fa7814e1963904a6bd31e"
         }
       }
     },
@@ -948,10 +948,10 @@
       "justification": "Explicit non-production loopback configuration, N3 RPC transport and private-chain regression fixtures. These changes add no randomness consumer, payout or economic decision; production mode is refused and the prepared test transaction transfers only disposable private-chain GAS. Review binds these exact input files.",
       "inputs": {
         "crates/neo-os-chain-n3/src/lib.rs": {
-          "sha256": "e8d602b1b168da9b4b002fe1b3cc798e6444ca53b2e90f7dda0d8967abe7b5f8"
+          "sha256": "9921b95f0df0937787037a26a60283aa2dac5f165f05ed124914e12088a50839"
         },
         "crates/neo-os-chain-n3/src/rpc.rs": {
-          "sha256": "f8d3b1d1832f59a25fea848eed77653b5ff90afc7a0bac48dffba4a61ed2041c"
+          "sha256": "0ed3810d1cf8f6c5a199372fe0e02e4e71ae3d87835fea33c6ad3ca0974a6e0c"
         },
         "crates/neo-os-core/src/config.rs": {
           "sha256": "e282a022a65afd6dcc7047725287632e56b9c7c69eb32cddbaec9dcca1e5e6a5"
@@ -966,7 +966,7 @@
           "sha256": "f91339348dd9d24beba11cc3cf30fa165f20c7d8e022a5eb85c3e4a7b5cfdf9e"
         },
         "workers/neo-os-relayer/src/transport.rs": {
-          "sha256": "cfac55cb0bd72a7072a6618fa855ac9a6a110708178149ee9768e5a227e0820b"
+          "sha256": "01b5737a9ca1afc7c1a04aad15fe2687c2aad37ce7de5f915339b2fb0243248d"
         },
         "workers/neo-os-relayer/tests/local_chain.rs": {
           "sha256": "18a090b5c17971e2878e92ccad8c7716713e1de522163032d647a0298cff501a"
@@ -1031,16 +1031,16 @@
           "sha256": "3a4c4336e5a5cf6298470c6dde356ec2a4c0cbd313f8a97e091dd6c7e616ddbe"
         },
         "crates/neo-os-chain-n3/src/scan.rs": {
-          "sha256": "855dfc017131ba814420f951f1eb9985859e51dbc7c67bd95a8e71d8df485058"
+          "sha256": "757a78e787a4d4b1fc0fad38f65bc34c5328b2f8e241bd2086e65b010f8d3f9a"
         },
         "crates/neo-os-chain-n3/src/tx.rs": {
-          "sha256": "5ae4102ed0ec1667a820bedc6dcad976a82be85320f6d21cfe5632974e25af70"
+          "sha256": "d558f765dcca830a8f50e90556aecbe8a39d63c1254409ac03ad233037b1dd9c"
         },
         "crates/neo-os-chain-n3/tests/tx_broadcast.rs": {
-          "sha256": "8523fddcddea1c0a1d38fc4f6ce227c81a63cc6ca94a0b25f394ad8e0f32eb50"
+          "sha256": "4c379249a326bf4bf607c6614fa2ee68a82ae90c166fb7bfa9595afb7e6348fa"
         },
         "workers/neo-os-relayer/src/feed_sync.rs": {
-          "sha256": "14e5c596367ea9d834a134f1d93590ea2dd4dd71a8586083b82f73b5ae5a66e8"
+          "sha256": "f801af3dec865a36acfd683680e46281d44bb06ade66b015b7b550880d6d07f9"
         },
         "package.json": {
           "sha256": "1b799dd77f2318cda0b48d1400e5e88050fd10ab94ff0cd09c9a3ee073d0d693"
@@ -1069,10 +1069,10 @@
           "sha256": "da53f1f98e61bd956a459a9b40c3bf880852dd51a1613a5a5384e8ac028703df"
         },
         "baselines/capability-route-parity.json": {
-          "sha256": "651363db79c51813874157caaa08eb2723a113889db0c6861f036bd40e44f828"
+          "sha256": "6343c7979bab50bf72071013a4be125bd8f16d25b14dc9d6b88379b355636291"
         },
         "scripts/check-capability-route-parity.test.mjs": {
-          "sha256": "623a64e5cf49454eb1deaa45945c71289d30afdc6ac92bd1b5673dd53d9e295d"
+          "sha256": "9eefccc97e68ab639bcfda4485b1d667c314ebb0b26397a4788d782a6cde2b0e"
         }
       }
     },
@@ -1105,7 +1105,7 @@
       "justification": "Validates bounded UTF16 account subjects and typed service P256 keys, refuses present unusable keys once, and publishes accepted JWK/public runtime metadata. Identity resolution uses deterministic hashes/curve conversion and does not produce a VRF payout or select economic recipients. Published recovery and fee endpoint descriptions are metadata. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "apps/web/lib/neodid-did.ts": {
-          "sha256": "352309f9247bf4eeb230d34482e614f53e1ab4af1d045c9ddda194eaa7094e1e"
+          "sha256": "699a1fa6b58a7e47d2b217cb2ce69053aff97c7a6ffa29b4a65d8d54e6b9cbe4"
         }
       }
     },
@@ -1314,7 +1314,7 @@
       "justification": "Pins17 explicit source-to-destination mappings to canonical DID92dceebd102c0228b4ff0e80d58753ae04ecc86d with SHA256 digests, including the AA action/recovery payload binding fixes, current resolver/common/host/docs and unchanged contract artifacts. Provenance metadata identifies trusted identity implementation bytes; it does not implement reward allocation. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "vendor/neo-os-did.pin.json": {
-          "sha256": "dc8009b4242de76beb7e9fb849515ee5c1d409423fcc90d64be4d3b8d36c3659"
+          "sha256": "721c8c2c14d2424dd84a15ef4c4886ffa5b9f2a6dc9b88eddad4d8ed4e5a3146"
         }
       }
     },
@@ -1523,7 +1523,7 @@
       "justification": "New parser requires two complete network profiles without ambient credentials, rejects duplicate map keys, and selects only canonical routes with consistent physical-header/query/body aliases. Native custody paths are recognized. Family exceptions are route-specific. Labels select an execution/security context; they do not select an economic winner or amount from randomness. Family alias compatibility is grammar, not authorization to switch deployment. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "workers/nitro-enclave-host/src/network_profiles.rs": {
-          "sha256": "3507b70c9ec7b5158f55750e5f2d7a64139f263202234068b565021cb59a380b"
+          "sha256": "d62817ffb357052c64ec131e5cdef0d86e20a3c32fafbaa2c923e42c5eb93963"
         }
       }
     },
@@ -1534,7 +1534,7 @@
       "justification": "Replaces cached/global feed state with context-scoped durable observation files and per-file process-local locks. Validates provenance/container shape, refuses linked/nonregular state and ambiguous filenames, uses exclusive owned temporary files and atomic replacement. Fetches, aggregates and signs quotes; pending publication remains failure. Quote aggregation/thresholds and disk bookkeeping are deterministic with respect to provider inputs; temp filenames use PID/sequence, not payoff randomness. This file does not map random output to awards or transfers. Signed prices can still influence economically significant downstream decisions. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "workers/nitro-enclave-host/src/oracle_feed.rs": {
-          "sha256": "5df5d19602396687a02079de686db8fc4744f040f3094a4aa3f79fa6de9c0dcf"
+          "sha256": "a33ae697da5b80072f87abcddcf8c5fa16ef7a028f3d245bcd75c67230787306"
         }
       }
     },
@@ -1611,7 +1611,7 @@
       "justification": "New pure routing/profile regressions test boot-policy-only inheritance, duplicate headers/configuration, canonical routes, all deployment aliases and exact route-specific family/whitespace exceptions. These are deterministic string/parser fixtures; no random economic outcome exists. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "workers/nitro-enclave-host/tests/unit/network_profiles.rs": {
-          "sha256": "2c213a4434dbe54b6347c1fc5feb2befe41dcec364c1f5e96ff65a281e9dee2d"
+          "sha256": "3f6b1ce15cad35ce71ef6b8782b492580f0c1724453519df4a6d447cf7a68567"
         }
       }
     },
@@ -1622,7 +1622,7 @@
       "justification": "Adds isolated temporary files and fake-provider fixtures covering scoped migration/restart, overlapping writers, alias locks, refusal before effects, record shape, temp collisions, real failed rename and persistence failure. Existing quote test retains pending-publication failure. Fake quotes, local file histories and signature-call assertions do not allocate economic value. The fixture explicitly refuses to treat observations as successful chain submission. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
       "inputs": {
         "workers/nitro-enclave-host/tests/unit/oracle_feed.rs": {
-          "sha256": "741a7cc9e3643286db96b2e300ea76ead3d31f441cdc1c82eb08936771ab892c"
+          "sha256": "9bedada16f1fb39245ce4f220d0c7a3ab27a4bd04d12612b72e6c8e343ca4691"
         }
       }
     },
@@ -1648,7 +1648,7 @@
           "sha256": "e77dc60bc9f04f58875782f43b275c20d76ff790bb7403cc54af4a4c9b3134f1"
         },
         "apps/web/lib/nitro-measurements.ts": {
-          "sha256": "8bf36a3f6f3a7336a4f662df3d55b31895a0b770ac2861b8400a3b420001ef48"
+          "sha256": "4bd20b8b69aeb7c7776673508a11cc524e900c6b831cf6322d805671ec9bb048"
         },
         "apps/web/lib/dra02-independent-adversarial.test.ts": {
           "sha256": "c7379812b9eb127b4e860a96e8c968f201d6e917f7ff9d40c04babb23c325e73"
@@ -1929,7 +1929,7 @@
       "justification": "These exact Web manifest and dependency-floor regression tests cover the Next, Sentry and Zod production remediations alongside the existing development floors. They do not consume VRF output or authorize economic actions. This classifies metadata and assertions only, not every dependency implementation, production runtime or publication permission.",
       "inputs": {
         "apps/web/package.json": {
-          "sha256": "8e0e655857a9079ceae9fbd1480085539f3bfb1d08cd169569759d40e72d483d"
+          "sha256": "9d814e937354af644d8a75147b461a6e124d361376a371320dbb6025fd33f702"
         },
         "scripts/dependency-audit-regressions.test.mjs": {
           "sha256": "b37145130e8462ff25b23b0411a7bc0c9c4b3e95a78360469245b8fcc4518937"
@@ -2014,7 +2014,7 @@
       "justification": "This exact Node regression file audits a verbatim committed NeoDID pin against copied consumer/vendor bytes and isolated synthetic Git fixtures. It checks hash, path, required-destination, orphan and sibling-provenance failures; copied contract artifacts are data and are not executed. It neither selects economic winners nor supplies production entropy, signs, deploys or settles value. This classification covers these exact test bytes only; it does not classify the DID implementation, contracts, custody authority or downstream economic consumers as non-value.",
       "inputs": {
         "scripts/check-neodid-vendor.test.mjs": {
-          "sha256": "7098644cebbc44caa96d752152d4a7221caa356e0864b5a222329112d57cf27e"
+          "sha256": "0af04914b4e77c2f12050e0775acfdde30b42424d61d99f8f3559c57d5865fc3"
         }
       }
     },
@@ -2136,7 +2136,7 @@
           "sha256": "4e607851f97267f55c8547ec96d62c96389ac198e8fb6237d99fd0b719c9b174"
         },
         "crates/neo-os-relayer-store/src/delivery.rs": {
-          "sha256": "9a09937fa7e40d97f4d0fda573192ac6e9c9e5d683b2b2f94d008779909b9ece"
+          "sha256": "ecbd7b4d53c6730ae2d287909ce8d3f88051e8542e5fc985eed485ac784e4723"
         }
       }
     },
@@ -2220,19 +2220,19 @@
       "justification": "Exact-file economic-randomness review of sponsor-lane orchestration, private-chain fixtures and regression tests. Sponsor intent, approvals and delivery accounting are deterministic. Random bytes generate disposable private-chain key material, not an economic allocation; shell/Python/C#/SQL fixtures exercise consent, consumption and delivery behavior with synthetic state. No VRF/random output selects a winner, payee, payout or settlement. This classification grants no live-chain, signing, custody, deployment, paymaster-funding or downstream economic approval.",
       "inputs": {
         "scripts/lib-sponsor-lane-private-chain.mjs": {
-          "sha256": "296dd3af3f4828e916c1c52b5a891ad567e1ba4f7edbad30988841c1a4da0fe8"
+          "sha256": "db8503eaf3c40fd4ca61b83627565bc33213225b7cffbce410557e616715dd3e"
         },
         "scripts/lib-sponsor-lane-private-chain.test.mjs": {
-          "sha256": "09ac2949325dc07efad399cbb7686ec1a7450ee5f0b64561bbd3a9968a8750cb"
+          "sha256": "3c5b414bc4f679e327faac30c4aec3edf820fb7aac6c1de236984377091abb1e"
         },
         "scripts/test-relayer-delivery-sponsor.py": {
-          "sha256": "0243fac319f62b69b55dfff6a5f7a66b4ded0166f945622fd4fa7d8642c03c1b"
+          "sha256": "f263ffb43fcb094edbdec8ba984958acb12eb4b7cbad93eb92360509cb754d92"
         },
         "scripts/test-relayer-delivery-v2.sh": {
           "sha256": "c532f028bf1422e4aceb950b6891f0ef7f1d532853647ed0dcaebd494bc9d13c"
         },
         "scripts/test-sponsor-lane-private-chain.mjs": {
-          "sha256": "107690b095d7af0c7c03a86c9e73cb753d01753e133a68209709d325a0415f56"
+          "sha256": "2faa0ca0ff046e11d90932f33684f6c2d83c19cd208d9cc87070bb2e792570e5"
         },
         "tests/fixtures/sponsorable-intent-probe/SponsorableIntentProbe.cs": {
           "sha256": "7e2f2e74745bf279da22e20adca055bb82e7afdc758906bc6e32640d445079ac"
@@ -2463,7 +2463,7 @@
           "sha256": "09c1b9b18b9c5cde37aa56d673b77760ee846d0d1ad37e24efe59edba2e8e74b"
         },
         "workers/neo-os-relayer/src/durable_v2.rs": {
-          "sha256": "444f445237d6f7be0b463f95b2f088cb9593472ecb9408bba5482286a02ae60f"
+          "sha256": "347c59bebda9c6ab966f28cdd55f6295596b7a46948e806c8790d00a27af9648"
         },
         "workers/neo-os-relayer/src/relayer.rs": {
           "sha256": "40ca3235ca0e834df34b8fe4bffc8651aa17514abf8df3b0efd5f651578a7295"
@@ -2523,7 +2523,7 @@
       "justification": "These exact synthetic regression inputs exercise caller isolation, scoped storage and lifecycle boundaries using local fixtures. They do not allocate economic value from random output or grant live SQL, JWT, custody, signing or deployment authority.",
       "inputs": {
         "crates/neo-os-relayer-store/tests/scoped_rpc.rs": {
-          "sha256": "0858c424ec1ae97cb71991a6a18660bca75d26b8983985a1a6302b435bd09779"
+          "sha256": "6167995fcba6f848452a27b3770684dca244577137e22e25e09f879663534bb0"
         },
         "deploy/nitro/d1_runtime_joins_test.py": {
           "sha256": "973fef0159bfc69fa4ace8b006ee7bb7b2f0e990d208ccec53834fe6bbda0542"
@@ -2588,6 +2588,106 @@
       "inputs": {
         "workers/nitro-enclave-host/src/sign.rs": {
           "sha256": "ff70b50eb9bf26806c94018423721fd12caabd066f04e261db652fa0c0127887"
+        }
+      }
+    },
+    {
+      "consumer": "web-catalog-and-refresh",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "Local ESLint configuration, static catalogs, read probes and their tests. They validate HTTP responses, dates and refresh state. None selects a winner, recipient, fee or payout from a random value.",
+      "inputs": {
+        "apps/web/.eslintrc.json": {
+          "sha256": "48d8ee211b228e268292fa57a5cf451fef939f89193e123d692e2dd9ee91f214"
+        },
+        "apps/web/__tests__/catalog-revalidation.test.ts": {
+          "sha256": "839a335722b6044378bb9afc78f4e413e353e47be5f1f070240925e01d673783"
+        },
+        "apps/web/app/api/feeds/catalog/route.ts": {
+          "sha256": "06e665270e6dc44fb5ab56e733fbd6e5e38fe6fd3d5c241a1b7e3c652d2a7485"
+        },
+        "apps/web/app/api/providers/route.ts": {
+          "sha256": "871bcb14770a5966d68681342993ea7037b52673af36a8d330a842a3ac6c7861"
+        },
+        "apps/web/lib/catalog-response.ts": {
+          "sha256": "47655a7fe96522bb01de3733a1f1a1eac42d0498851a0a7aca41192c56cc0a22"
+        },
+        "apps/web/lib/service-probes.ts": {
+          "sha256": "c6ffbf0fe5dd2fe77082fb5cc64b3729eb78749faf1d3c814019ddeaa9f826e8"
+        },
+        "apps/web/lib/status-checks.ts": {
+          "sha256": "64e72af726000f43c50810295f2f4c2e713f1dc8120f472c557336dcf392b077"
+        }
+      }
+    },
+    {
+      "consumer": "vendored-public-workflows",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "Mirrors of the shared exports and workflow descriptions for the web build. They describe and expose client operations without executing payouts. Downstream workflow consumers must be evaluated separately.",
+      "inputs": {
+        "apps/web/vendor/neo-shared/src/index.ts": {
+          "sha256": "f728d61361b1493a348031e735e54ca4c7964605ea5464d28eb04aebaee2a089"
+        },
+        "apps/web/vendor/neo-shared/src/public-runtime.js": {
+          "sha256": "6dd1a616004a2149a9ada6ba9fedcaabffac90f9a678e7fd241d12b700250cd0"
+        },
+        "apps/web/vendor/neo-shared/src/workflow-catalog.js": {
+          "sha256": "5ba653cd7cded23ab2e28aa942a122757bdbe0868be795d79791fed595ddcdd6"
+        }
+      }
+    },
+    {
+      "consumer": "read-gateway-and-versioned-downloads",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "Fixed-origin HTTP transport, static versioned SDK downloads, service links and local regression tests. Request paths and public metadata determine routing. The transport does not use a returned outcome for economic allocation.",
+      "inputs": {
+        "deploy/cloudflare/fura-proxy/worker.mjs": {
+          "sha256": "44c6792ad04e09ade9e88234a93c450bcb04c81d1460ec1cb419670e87338582"
+        },
+        "deploy/cloudflare/fura-proxy/worker.test.mjs": {
+          "sha256": "4636522999185acc22dfcf91eca82e7283f39e49c80df95c3a7f1802f2e29f75"
+        },
+        "deploy/cloudflare/lib/fixed-origin-proxy.mjs": {
+          "sha256": "d96acedc82a11045e6a364c18fe8f9a3a09d596caf8ee1981992fc8fca36230b"
+        },
+        "deploy/cloudflare/lib/fixed-origin-proxy.test.mjs": {
+          "sha256": "32f2eb12fbcd4f7650d8d058aff941bcd09ebdb642b5c02f3c3f2f8b5cb502b3"
+        },
+        "deploy/cloudflare/service-gateway/worker.mjs": {
+          "sha256": "946a2cdd3c6e4820c37e37369fff5530e2832a1ff70a04b9b5faba0ab5d649ae"
+        },
+        "deploy/cloudflare/service-gateway/worker.test.mjs": {
+          "sha256": "7cebd52ce6e36f2f728e26d62a5b80e72349b258ebcbc99dcbaef9b51ea94535"
+        }
+      }
+    },
+    {
+      "consumer": "spot-observations-and-writer-tests",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "Public market data and mocked writer checks. The implementation uses observed prices and configured spread rules. It does not draw a random result or use one to set rewards, recipients or prices.",
+      "inputs": {
+        "deploy/feed-pusher/multi-source-writer.test.mjs": {
+          "sha256": "8b40236642fa5a67024d6ec37e0af3b2410ceb6f392fcf7f40d705c6a20eecbb"
+        },
+        "deploy/feed-pusher/price-sources.mjs": {
+          "sha256": "4f6ef9ce9b26fc06cef7b09d117b0c6b0ddb06e77b548bbc3b7838104321279d"
+        }
+      }
+    },
+    {
+      "consumer": "evm-build-targets-after-retirement",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "The build tools compile validated target names and reject the retired wager contract before reading local build outputs. They contain no wager or outcome-driven transfer.",
+      "inputs": {
+        "deploy/evm/compile.mjs": {
+          "sha256": "cf06c94ad00dd47a49dfde45d285a338d7f7888f00d4099bc13fc6df348475f6"
+        },
+        "deploy/evm/build-target.mjs": {
+          "sha256": "66b68c7849030daab377e2db57c5c4fa87f970f0513daeb713cd2401ea920ef6"
         }
       }
     }
