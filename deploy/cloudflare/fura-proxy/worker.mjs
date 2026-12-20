@@ -1,24 +1,31 @@
 import { proxyToOrigin } from '../lib/fixed-origin-proxy.mjs';
-import pythonClient from './neoos-fura-1.0.mjs';
+import python10 from './neoos-fura-1.0.mjs';
+import python11 from './neoos-fura-1.1.mjs';
 
 const ORIGIN = 'https://api.n3index.dev';
 
-const CLIENT_URL = 'https://fura.neoos.network/sdk/python/1.0/neoos_fura.py';
+const clients = new Map([
+  [
+    'https://fura.neoos.network/sdk/python/1.0/neoos_fura.py',
+    { body: python10, digest: 'ZiuLX/HcHf3h/RPFwC4n3SBjNUpwH2tlP4ikT1eBcHs=' },
+  ],
+  [
+    'https://fura.neoos.network/sdk/python/1.1/neoos_fura.py',
+    { body: python11, digest: 'zJo7UmpIaOj7OWoPdg5ptp8NfLk45HVqicWZ8geH5ec=' },
+  ],
+]);
 
 export default {
   async fetch(request) {
-    if (
-      request.url === CLIENT_URL &&
-      (request.method === 'GET' || request.method === 'HEAD') &&
-      !request.signal.aborted
-    ) {
-      return new Response(request.method === 'HEAD' ? null : pythonClient, {
+    const client = clients.get(request.url);
+    if (client && (request.method === 'GET' || request.method === 'HEAD') && !request.signal.aborted) {
+      return new Response(request.method === 'HEAD' ? null : client.body, {
         headers: {
           'Content-Type': 'application/octet-stream',
           'Content-Disposition': 'attachment; filename="neoos_fura.py"',
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'public, max-age=3600, no-transform',
-          'Repr-Digest': 'sha-256=:ZiuLX/HcHf3h/RPFwC4n3SBjNUpwH2tlP4ikT1eBcHs=:',
+          'Repr-Digest': 'sha-256=:' + client.digest + ':',
         },
       });
     }
