@@ -31,6 +31,10 @@ type Progress = {
 
 export function createStatusChecks(network: NetworkKey, publish: (report: StatusReport) => void) {
   let previous: Progress | undefined;
+  // A malformed 200 can stay fresh in the browser for several polls. Bypass
+  // that entry until a successful catalog read replaces it, even if a retry
+  // is interrupted before it can report a result.
+  const failed = new Set<(typeof checks)[number]['key']>();
 
   async function read(signal: AbortSignal, mode: RefreshMode) {
     if (signal.aborted) return;
@@ -68,8 +72,15 @@ export function createStatusChecks(network: NetworkKey, publish: (report: Status
     await Promise.all(
       checks.map(async (check, i) => {
         if (round.results[i].status !== 'checking') return;
-        const result = await probe(check, network, signal);
+        const result = await probe(
+          check,
+          network,
+          signal,
+          failed.has(check.key) ? 'reload' : 'default'
+        );
         if (!active()) return;
+        if (result.status === 'operational') failed.delete(check.key);
+        else failed.add(check.key);
         round.results = round.results.map((item, index) => (index === i ? result : item));
         // A later callback can observe an earlier wall time after a clock correction.
         round.observedAt = Math.max(round.observedAt, Date.now());

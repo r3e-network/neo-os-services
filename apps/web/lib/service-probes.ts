@@ -172,7 +172,8 @@ export function classify(
 export async function probe(
   check: Check,
   network: NetworkKey,
-  signal: AbortSignal
+  signal: AbortSignal,
+  catalogCache: 'default' | 'reload' = 'default'
 ): Promise<Result> {
   const start = performance.now();
   const latency = () => Math.round(performance.now() - start);
@@ -181,7 +182,7 @@ export async function probe(
   try {
     const response = await fetch(url, {
       signal,
-      cache: check.key === 'providers' || check.key === 'catalog' ? 'default' : 'no-store',
+      cache: check.key === 'providers' || check.key === 'catalog' ? catalogCache : 'no-store',
     });
     const body = await response.json().catch(() => null);
     signal.throwIfAborted();

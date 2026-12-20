@@ -133,3 +133,28 @@ test('service gateway rejects unknown prefixes without fetching', async () => {
     globalThis.fetch = original;
   }
 });
+
+test('root catalog keeps response streams independent and respects each origin and HEAD', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('public catalog must not fetch');
+  });
+  const first = 'https://services.neoos.network';
+  const second = 'https://local.invalid:8443';
+  const reads = await Promise.all(
+    [first, first, second, first].map((origin) => worker.fetch(new Request(origin + '/')))
+  );
+  reads[0].headers.set('cache-control', 'private');
+  for (const [index, response] of reads.entries()) {
+    const origin = index === 2 ? second : first;
+    if (index) assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('content-type'), 'application/json');
+    const { routes } = await response.json();
+    assert.equal(routes.control, origin + '/control');
+  }
+  const head = await worker.fetch(new Request(second + '/', { method: 'HEAD' }));
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('cache-control'), 'no-store');
+  assert.equal(head.headers.get('content-type'), 'application/json');
+  assert.equal(head.body, null);
+  assert.equal(fetch.mock.callCount(), 0);
+});

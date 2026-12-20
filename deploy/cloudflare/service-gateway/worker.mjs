@@ -8,22 +8,30 @@ const SERVICES = Object.freeze({
   control: 'https://control.neoos.network',
 });
 
-function catalog(origin) {
-  return Response.json(
-    {
+// Public links depend on the incoming origin. Keep one encoding, never a
+// shared response or an unbounded map of hosts.
+let lastCatalog;
+function catalogJson(origin) {
+  if (lastCatalog?.origin !== origin) {
+    const json = JSON.stringify({
       service: 'neoos-services',
       status: 'ok',
       routes: Object.fromEntries(Object.keys(SERVICES).map((name) => [name, `${origin}/${name}`])),
       policy: 'fixed-origin-prefix-routing',
-    },
-    { headers: { 'cache-control': 'no-store' } }
-  );
+    });
+    lastCatalog = { origin, json };
+  }
+  return lastCatalog.json;
 }
 
 export default {
   async fetch(request) {
     const incoming = new URL(request.url);
-    if (incoming.pathname === '/') return catalog(incoming.origin);
+    if (incoming.pathname === '/') {
+      return new Response(request.method === 'HEAD' ? null : catalogJson(incoming.origin), {
+        headers: { 'cache-control': 'no-store', 'content-type': 'application/json' },
+      });
+    }
     const match = /^\/([^/]+)(\/.*)?$/.exec(incoming.pathname);
     const service = match?.[1] ?? '';
     const origin = Object.hasOwn(SERVICES, service) ? SERVICES[service] : null;
