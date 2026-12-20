@@ -72,6 +72,8 @@ export default withSentryConfig(nextConfig, {
   org: process.env.SENTRY_ORG,
   project: process.env.SENTRY_PROJECT,
   authToken: process.env.SENTRY_AUTH_TOKEN,
+  // Disable the build plugin's own usage reports. Runtime monitoring is separate.
+  telemetry: false,
   silent: true,
   _experimental: {
     vercelCronsMonitoring: true,

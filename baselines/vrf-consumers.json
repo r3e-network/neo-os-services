@@ -2701,6 +2701,17 @@
           "sha256": "4edcd01ac59c2ffb9a61a36fdee91cf855eacf7d0de53978f6051b3fd12725d1"
         }
       }
+    },
+    {
+      "consumer": "apps/web/next.config.mjs",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "Next build settings register static document inputs, formats, HTTP headers, module aliases and Sentry build behavior. Only optional plugin usage reporting is disabled. The file does not use random results, select economic outcomes, initiate transfers or change application error reporting.",
+      "inputs": {
+        "apps/web/next.config.mjs": {
+          "sha256": "011144ed3fcb4e2ce9715dfc421072e4b2068b6d53f12269abb0b82e73ee59ec"
+        }
+      }
     }
   ]
 }
