@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "repository": "https://github.com/r3e-network/neo-os-did.git",
-  "commit": "84612dd588d1fe26d46ced3024535ff4b01ff22b",
+  "commit": "cc434df2e3e54d54280ca9dd55a013e564028951",
   "files": [
     {
       "source": "runtime/nitro-worker/src/neodid/index.js",
@@ -36,7 +36,7 @@
     {
       "source": "packages/web/app/api/neodid/providers.ts",
       "dest": "apps/web/app/api/neodid/providers/route.ts",
-      "sha256": "cc14d4cd6cf7f02207249745ba59a37aa77dbd29fbf3ce48b66cbab1ac18309f"
+      "sha256": "4edcd01ac59c2ffb9a61a36fdee91cf855eacf7d0de53978f6051b3fd12725d1"
     },
     {
       "source": "packages/web/app/api/neodid/recovery-ticket.ts",

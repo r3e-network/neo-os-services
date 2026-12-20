@@ -1311,10 +1311,10 @@
       "consumer": "vendor/neo-os-did.pin.json",
       "classification": "non-value",
       "owner": "services lead",
-      "justification": "Pins17 explicit source-to-destination mappings to canonical DID92dceebd102c0228b4ff0e80d58753ae04ecc86d with SHA256 digests, including the AA action/recovery payload binding fixes, current resolver/common/host/docs and unchanged contract artifacts. Provenance metadata identifies trusted identity implementation bytes; it does not implement reward allocation. This exact-file classification does not authorize deployment or exempt custody, identity, transport security or downstream economic consumers.",
+      "justification": "Tracks 17 canonical DID mappings at cc434df2e3e54d54280ca9dd55a013e564028951. The only changed mapping serves a fixed public identity-provider catalogue. Its JSON is serialized once per module and each request receives a fresh response. No outcomes, balances, payouts or randomness are calculated by the pin or changed handler. This review covers the provenance file only and does not approve identity operations or deployment.",
       "inputs": {
         "vendor/neo-os-did.pin.json": {
-          "sha256": "721c8c2c14d2424dd84a15ef4c4886ffa5b9f2a6dc9b88eddad4d8ed4e5a3146"
+          "sha256": "4b70419b74bf0435c6a5fda5875740195a29e4aa9c024b69bfce6b43d5deec60"
         }
       }
     },
@@ -2688,6 +2688,17 @@
         },
         "deploy/evm/build-target.mjs": {
           "sha256": "66b68c7849030daab377e2db57c5c4fa87f970f0513daeb713cd2401ea920ef6"
+        }
+      }
+    },
+    {
+      "consumer": "apps/web/app/api/neodid/providers/route.ts",
+      "classification": "non-value",
+      "owner": "services lead",
+      "justification": "GET serves the public, fixed NeoDID provider catalogue. The sole input is a static provider list. The response contains provider IDs, aliases, login modes and claim types, with no operation that consumes randomness, chooses a winner or transfers value. Module-local encoding preserves independent response streams and cache controls.",
+      "inputs": {
+        "apps/web/app/api/neodid/providers/route.ts": {
+          "sha256": "4edcd01ac59c2ffb9a61a36fdee91cf855eacf7d0de53978f6051b3fd12725d1"
         }
       }
     }
