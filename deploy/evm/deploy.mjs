@@ -3,6 +3,7 @@
 // Usage: NEOX_NET=neox-mainnet NEOX_DEPLOY_PK=0x.. DEPLOY_APPLY=1 node deploy/evm/deploy.mjs MorpheusOracleEVM [constructorArgsJson]
 //   constructorArgsJson e.g. '["0x0000...0000","0x0000...0000"]'  (defaults to [])
 import { readFileSync, writeFileSync } from 'node:fs';
+import { requireBuildTarget } from './build-target.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { ethers } from 'ethers';
@@ -20,6 +21,8 @@ if (!name) {
   console.error('usage: deploy.mjs <ContractName> [ctorArgsJson]');
   process.exit(1);
 }
+
+requireBuildTarget(name);
 
 const RPC = process.env.NEOX_RPC || 'https://mainnet-1.rpc.banelabs.org';
 const NET = requireNeoXNetworkLabel(process.env.NEOX_NET);

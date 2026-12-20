@@ -48,3 +48,13 @@ for (const [script, args] of TOOLS) {
     assert.match(result.stderr, /unsupported EVM network label: neox-staging/);
   });
 }
+
+for (const script of ['compile.mjs', 'deploy.mjs']) {
+  test(`${script} rejects a retired target before reading an artifact or resolving a network`, () => {
+    for (const name of ['MiniAppDiceGameEVM', 'miniappdicegameevm']) {
+      const result = run(script, [name], {});
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /E-VRF1 retired contract/);
+    }
+  });
+}

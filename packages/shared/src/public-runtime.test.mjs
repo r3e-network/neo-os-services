@@ -473,18 +473,23 @@ test('the active tree contains neither the old wager nor a policy exemption', ()
       false
     );
   }
-  for (const name of ['abi', 'neox-mainnet']) {
-    const data = JSON.parse(
-      readFileSync(resolve(repoRoot, `contracts-evm/build/MiniAppDiceGameEVM.${name}.json`))
-    );
-    if (name === 'abi') assert.ok(Array.isArray(data) && data.length > 0);
-    else assert.equal(data.chainId, 47763);
-  }
+  const record = (name) =>
+    readFileSync(resolve(repoRoot, `contracts-evm/build/MiniAppDiceGameEVM.${name}.json`));
+  assert.equal(
+    sha(record('abi')).sha256,
+    'fd9d2c573af70e70e912df9d3d894fc36669a9fb7d83a764a906ca2685bff8a8'
+  );
+  const deployment = JSON.parse(record('neox-mainnet'));
+  assert.equal(deployment.chainId, 47763);
+  assert.equal(deployment.address.toLowerCase(), '0xfa795f814d38f218153d21838360096f3f5cb774');
 });
 
 test('a new dice consumer is refused even under a different name', (t) => {
   const f = fixture(t);
-  f.put('contracts-evm/PlantedDice.sol', 'interface PlantedDice { /* random.generate */ }');
+  f.put(
+    'contracts-evm/PlantedDice.sol',
+    'contract Example { function label() external pure returns (string memory) { return "random.generate"; } }'
+  );
   red(f.run(), /unreviewed.*PlantedDice/);
 });
 function debtFixture(t) {

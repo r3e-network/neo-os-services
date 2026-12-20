@@ -3,6 +3,7 @@
 // Usage: node deploy/evm/compile.mjs MorpheusOracleEVM
 //   -> writes contracts-evm/build/<Name>.abi.json + <Name>.bin
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { requireBuildTarget } from './build-target.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -14,10 +15,7 @@ if (!name) {
   console.error('usage: compile.mjs <ContractName>');
   process.exit(1);
 }
-if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-  console.error(`invalid contract name: ${name}`);
-  process.exit(1);
-}
+requireBuildTarget(name);
 
 const SOURCE_ROOT = resolve(ROOT, 'contracts-evm');
 const BUILD_ROOT = resolve(process.env.MORPHEUS_EVM_BUILD_DIR || resolve(SOURCE_ROOT, 'build'));
