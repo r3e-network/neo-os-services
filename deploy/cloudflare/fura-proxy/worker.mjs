@@ -18,7 +18,11 @@ const clients = new Map([
 export default {
   async fetch(request) {
     const client = clients.get(request.url);
-    if (client && (request.method === 'GET' || request.method === 'HEAD') && !request.signal.aborted) {
+    if (
+      client &&
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      !request.signal.aborted
+    ) {
       return new Response(request.method === 'HEAD' ? null : client.body, {
         headers: {
           'Content-Type': 'application/octet-stream',

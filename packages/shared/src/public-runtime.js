@@ -43,7 +43,11 @@ function getHealthState(probe) {
   // degraded flag and reason (e.g. {status:'ok', degraded:true,
   // reason:'runtime_control_plane_disabled'} during a TEE outage), so
   // the status string alone must not certify the runtime as healthy.
-  if (('ready' in body && body.ready !== true) || body.degraded === true || readString(body.reason)) {
+  if (
+    ('ready' in body && body.ready !== true) ||
+    body.degraded === true ||
+    readString(body.reason)
+  ) {
     return 'degraded';
   }
   if (['degraded', 'warning'].includes(normalizedState)) {

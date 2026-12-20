@@ -41,14 +41,17 @@ test('Fura proxy does not allow a caller-controlled upstream', async () => {
   assert.equal(new URL(seenUrl).origin, 'https://api.n3index.dev');
 });
 
-test('Fura identifies forwarded denials without masking errors or changing client identity', async t => {
+test('Fura identifies forwarded denials without masking errors or changing client identity', async (t) => {
   const marker = 'x-neoos-fura-upstream-status';
   const agent = 'neo-os-fura-test/1.0';
-  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
-    new Response('denied', {
-      status: 403,
-      headers: { [marker]: 'incorrect', 'cache-control': 'no-store' },
-    })
+  const fetchMock = t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response('denied', {
+        status: 403,
+        headers: { [marker]: 'incorrect', 'cache-control': 'no-store' },
+      })
   );
   for (const host of ['fura.neoos.network', 'indexer.neoos.network']) {
     const response = await worker.fetch(
@@ -66,11 +69,13 @@ test('Fura identifies forwarded denials without masking errors or changing clien
   assert.equal(fetchMock.mock.callCount(), 2);
 });
 
-test('Fura removes misleading denial diagnostics from other responses', async t => {
+test('Fura removes misleading denial diagnostics from other responses', async (t) => {
   const marker = 'x-neoos-fura-upstream-status';
   for (const status of [200, 401, 429, 503]) {
-    const mock = t.mock.method(globalThis, 'fetch', async () =>
-      new Response('original', { status, headers: { [marker]: '403' } })
+    const mock = t.mock.method(
+      globalThis,
+      'fetch',
+      async () => new Response('original', { status, headers: { [marker]: '403' } })
     );
     const response = await worker.fetch(new Request('https://fura.neoos.network/mainnet/status'));
     assert.equal(response.status, status);
@@ -86,27 +91,32 @@ for (const [version, size, expected] of [
   ['1.0', 6520, '662b8b5ff1dc1dfde1fd13c5c02e27dd2063354a701f6b653f88a44f5781707b'],
   ['1.1', 7553, 'cc9a3b526a4868e8fb396a0f760e69b69f0d7cb938e4756a89c599f20787e5e7'],
 ]) {
-  test('GET and HEAD serve the pinned Fura ' + version + ' attachment without contacting the origin', async t => {
-    const url = clientUrl.replace('/1.0/', '/' + version + '/');
-    const origin = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected origin request'));
-    const get = await worker.fetch(new Request(url));
-    const head = await worker.fetch(new Request(url, { method: 'HEAD' }));
-    assert.equal(origin.mock.callCount(), 0);
-    assert.equal(get.status, 200);
-    assert.equal(head.status, 200);
-    assert.equal(head.body, null);
-    assert.deepEqual([...head.headers], [...get.headers]);
-    assert.equal(get.headers.get('content-type'), 'application/octet-stream');
-    assert.equal(get.headers.get('content-disposition'), 'attachment; filename="neoos_fura.py"');
-    assert.equal(get.headers.get('x-content-type-options'), 'nosniff');
-    assert.match(get.headers.get('cache-control'), /no-transform/);
-    const file = Buffer.from(await get.arrayBuffer());
-    assert.equal(file.length, size);
-    const digest = createHash('sha256').update(file).digest();
-    assert.equal(digest.toString('hex'), expected);
-    assert.ok(file.includes(Buffer.from('NeoOS-Fura-Python/' + version)));
-    assert.equal(get.headers.get('repr-digest'), `sha-256=:${digest.toString('base64')}:`);
-  });
+  test(
+    'GET and HEAD serve the pinned Fura ' + version + ' attachment without contacting the origin',
+    async (t) => {
+      const url = clientUrl.replace('/1.0/', '/' + version + '/');
+      const origin = t.mock.method(globalThis, 'fetch', () =>
+        assert.fail('unexpected origin request')
+      );
+      const get = await worker.fetch(new Request(url));
+      const head = await worker.fetch(new Request(url, { method: 'HEAD' }));
+      assert.equal(origin.mock.callCount(), 0);
+      assert.equal(get.status, 200);
+      assert.equal(head.status, 200);
+      assert.equal(head.body, null);
+      assert.deepEqual([...head.headers], [...get.headers]);
+      assert.equal(get.headers.get('content-type'), 'application/octet-stream');
+      assert.equal(get.headers.get('content-disposition'), 'attachment; filename="neoos_fura.py"');
+      assert.equal(get.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(get.headers.get('cache-control'), /no-transform/);
+      const file = Buffer.from(await get.arrayBuffer());
+      assert.equal(file.length, size);
+      const digest = createHash('sha256').update(file).digest();
+      assert.equal(digest.toString('hex'), expected);
+      assert.ok(file.includes(Buffer.from('NeoOS-Fura-Python/' + version)));
+      assert.equal(get.headers.get('repr-digest'), `sha-256=:${digest.toString('base64')}:`);
+    }
+  );
 }
 
 test('the download leaves other hosts, URLs, HTTP methods and cancellations alone', async (t) => {

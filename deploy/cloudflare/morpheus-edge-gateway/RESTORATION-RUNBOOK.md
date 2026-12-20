@@ -29,7 +29,7 @@ testnet).
 | `GET /{net}/oracle/public-key`                               | `apps/web` `/api/oracle/public-key?network={net}`           |
 | `GET /{net}/providers`                                       | `apps/web` `/api/providers?network={net}`                   |
 | `GET /{net}/feeds/catalog`                                   | `apps/web` `/api/feeds/catalog`                             |
-| `GET /{net}/feeds/status`                                    | `apps/web` `/api/feeds/status?network={net}`               |
+| `GET /{net}/feeds/status`                                    | `apps/web` `/api/feeds/status?network={net}`                |
 | `GET /{net}/feeds/price/<symbol>`                            | `apps/web` `/api/feeds/<symbol>?network={net}`              |
 | `POST /{net}/oracle/decrypt`, `/{net}/oracle/message-reveal` | the attested box, which gates each message in the TEE       |
 

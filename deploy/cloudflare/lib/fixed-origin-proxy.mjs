@@ -9,10 +9,11 @@ export async function proxyToOrigin(
 ) {
   // A disconnected SSE caller should not start an upstream request or
   // count as a failure of the MCP/Fura origin.
-  const cancelled = () => new Response(null, {
-    status: 499,
-    headers: { 'cache-control': 'no-store' },
-  });
+  const cancelled = () =>
+    new Response(null, {
+      status: 499,
+      headers: { 'cache-control': 'no-store' },
+    });
   if (request.signal.aborted) return cancelled();
   const incoming = new URL(request.url);
   const upstream = new URL(origin);

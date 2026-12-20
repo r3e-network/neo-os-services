@@ -37,9 +37,7 @@
     "contracts/**",
     "examples/**"
   ],
-  "plugins": [
-    "@typescript-eslint"
-  ],
+  "plugins": ["@typescript-eslint"],
   "rules": {
     "no-unused-vars": "off",
     "@typescript-eslint/no-unused-vars": [
@@ -56,10 +54,7 @@
   },
   "overrides": [
     {
-      "files": [
-        "*.js",
-        "*.mjs"
-      ],
+      "files": ["*.js", "*.mjs"],
       "parser": null,
       "rules": {
         "no-unused-vars": [
@@ -71,7 +66,5 @@
       }
     }
   ],
-  "extends": [
-    "next/core-web-vitals"
-  ]
+  "extends": ["next/core-web-vitals"]
 }

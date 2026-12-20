@@ -248,12 +248,12 @@ the Neo X lane as a `ReferenceError`.
 
 ### Enclave `/feed/sign`
 
-| Field                            | Meaning                                           |
-| -------------------------------- | ------------------------------------------------- |
-| `write_mode` **and** `operation` | both must be `updateFeed` on the host accept path |
-| `symbols`                        | bare symbols, one signed pair per `updateFeed`    |
+| Field                            | Meaning                                              |
+| -------------------------------- | ---------------------------------------------------- |
+| `write_mode` **and** `operation` | both must be `updateFeed` on the host accept path    |
+| `symbols`                        | bare symbols, one signed pair per `updateFeed`       |
 | `pair_selection`                 | Rust TestNet only, `oldest_due` for multiple symbols |
-| `tx_params`                      | pinned `nonce`, `block_count`, fees               |
+| `tx_params`                      | pinned `nonce`, `block_count`, fees                  |
 
 `write_mode=updateFeed` is accepted only when the bound in-TEE identity
 network is `testnet`. Contract hash and magic come from that identity, not

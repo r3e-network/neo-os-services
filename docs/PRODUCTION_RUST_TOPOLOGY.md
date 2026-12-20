@@ -20,12 +20,12 @@ and rollback evidence, not an executable fallback inside a Rust service.
 
 ## Transaction ownership and manual recovery
 
-| Caller | Current behavior |
-| --- | --- |
-| Normal Neo N3 callback | The Rust relayer delivers its queue item and checks execution. Cloudflare `/callbacks/broadcast` acknowledges the redundant notification as a no-op. That acknowledgment is not a transaction receipt. |
-| Scheduled automation | Cloudflare `/automation/execute` returns 503. The operator recovery endpoint does not enable scheduling. |
-| Internal Web recovery | The authenticated `/api/internal/control-plane/callback-broadcast` and `/api/internal/control-plane/automation-execute` handlers keep the historical worker invocation for manual operations only. |
-| Historical Node worker | `POST /txproxy/invoke` and `POST /relay/transaction` keep their original authorization, policy and request guards. The action alias exists only for `relay_transaction` among this pair. |
+| Caller                        | Current behavior                                                                                                                                                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Normal Neo N3 callback        | The Rust relayer delivers its queue item and checks execution. Cloudflare `/callbacks/broadcast` acknowledges the redundant notification as a no-op. That acknowledgment is not a transaction receipt.                                                    |
+| Scheduled automation          | Cloudflare `/automation/execute` returns 503. The operator recovery endpoint does not enable scheduling.                                                                                                                                                  |
+| Internal Web recovery         | The authenticated `/api/internal/control-plane/callback-broadcast` and `/api/internal/control-plane/automation-execute` handlers keep the historical worker invocation for manual operations only.                                                        |
+| Historical Node worker        | `POST /txproxy/invoke` and `POST /relay/transaction` keep their original authorization, policy and request guards. The action alias exists only for `relay_transaction` among this pair.                                                                  |
 | Public transaction submission | The Web `/api/relay/transaction` proxy is retired. Neither path is available through the public gateway or measured host. The relayer's authenticated `/sponsor/intent` has its own principal and transaction format and cannot replace either operation. |
 
 Production Web checks the configured server runtime's unauthenticated `GET /health`
