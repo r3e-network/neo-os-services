@@ -1,6 +1,7 @@
 import { proxyToOrigin } from '../lib/fixed-origin-proxy.mjs';
 import python10 from './neoos-fura-1.0.mjs';
 import python11 from './neoos-fura-1.1.mjs';
+import python12 from './neoos-fura-1.2.mjs';
 
 const ORIGIN = 'https://api.n3index.dev';
 
@@ -12,6 +13,10 @@ const clients = new Map([
   [
     'https://fura.neoos.network/sdk/python/1.1/neoos_fura.py',
     { body: python11, digest: 'zJo7UmpIaOj7OWoPdg5ptp8NfLk45HVqicWZ8geH5ec=' },
+  ],
+  [
+    'https://fura.neoos.network/sdk/python/1.2/neoos_fura.py',
+    { body: python12, digest: 'N2QtpYuGDZ68cKnXW3Cmd6s3YqhQ1jM1ovpdUc7uZqU=' },
   ],
 ]);
 
