@@ -54,7 +54,9 @@ import {
 
 // ── Shared config ────────────────────────────────────────────────────────────
 const TD_KEY = process.env.TD_KEY;
-const USE_MULTI_SOURCE = /^(1|true|yes|on)$/i.test(String(process.env.USE_MULTI_SOURCE || '').trim());
+const USE_MULTI_SOURCE = /^(1|true|yes|on)$/i.test(
+  String(process.env.USE_MULTI_SOURCE || '').trim()
+);
 const THRESHOLD_BPS = Number(process.env.THRESHOLD_BPS || 10);
 const MAX_STALE_SEC = Number(process.env.MAX_STALE_SEC || 1800);
 // Price-sanity guard: reject a candidate price that deviates from the existing
@@ -627,15 +629,22 @@ async function td(syms) {
     throw new Error('TwelveData non-JSON (HTTP ' + r.status + ')');
   }
   return parseTwelveDataPrices(r, j, mapped);
+}
 
-// Multi-source price collection wrapper (zero-cost alternative to TwelveData)
-async function collectPricesMultiSource(syms) {
-  const { prices, detail, rejected } = await collectMultiSourcePrices(syms, { log });
+// The generic collector exposes single quotes for inspection. Only independently
+// checked USD prices may reach the writer in multi-source mode.
+export async function collectPricesMultiSource(
+  syms,
+  { fetchImpl = globalThis.fetch, report = log } = {}
+) {
+  const { prices, rejected } = await collectMultiSourcePrices(syms, {
+    fetchImpl,
+    forPublication: true,
+  });
   for (const [pair, reason] of Object.entries(rejected)) {
-    log(`⚠️ Multi-source rejected ${pair}: ${reason}`);
+    report(`Multi-source rejected ${pair}: ${reason}`);
   }
   return prices;
-}
 }
 
 // ── Neo N3 (NeoVM) chain: MorpheusDataFeed, signed by the 8787 enclave updater ─
@@ -2188,7 +2197,7 @@ if (process.env.FEED_PUSHER_SKIP_MAIN !== '1') {
       log('no enabled chains/symbols (nothing to fetch)');
       return;
     }
-    const envCheck = validateFeedPusherEnv(process.env, { requireTdKey: true });
+    const envCheck = validateFeedPusherEnv(process.env, { requireTdKey: !USE_MULTI_SOURCE });
     // Every configuration problem is reported in one run, before any price is fetched: a mainnet
     // Neo N3 writer also needs its daily write cap (CU-11).
     const configErrors = [
@@ -2211,7 +2220,7 @@ if (process.env.FEED_PUSHER_SKIP_MAIN !== '1') {
     const chainErrors = [];
     try {
       if (USE_MULTI_SOURCE) {
-        log('Using multi-source price collection (Binance/OKX/Gate/CoinGecko/Kraken/Yahoo)');
+        log('Using cross-checked USD spot prices (CoinGecko/Kraken with independent checks)');
         prices = await collectPricesMultiSource(fetchSet);
       } else {
         prices = await td(fetchSet);
