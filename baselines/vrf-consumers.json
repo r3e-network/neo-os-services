@@ -651,22 +651,6 @@
       }
     },
     {
-      "consumer": "contracts-evm/MiniAppDiceGameEVM.sol",
-      "classification": "value-bearing-known-debt",
-      "owner": "services lead",
-      "justification": "Existing dice consumer stakes GAS and pays 5.7x on operator-predictable random.generate. The validation driver places those same wagers. This is value-bearing debt, not permission for a new integration; queued E-VRF1 must retire or replace it.",
-      "inputs": {
-        "contracts-evm/MiniAppDiceGameEVM.sol": {
-          "sha256": "d379663d51c18c4b87fb5b15b4fc8cf3b32db37a49731fec81b2593f3aef910c"
-        },
-        "deploy/evm/validate-dice.mjs": {
-          "sha256": "3ad6cc855a86c1d99ff35347b7d31c62fa2419c55f9d45f422147a4dc878a43d"
-        }
-      },
-      "remediation": "E-VRF1",
-      "expires": "2026-11-30"
-    },
-    {
       "consumer": "kernel-routing-and-result-encoding",
       "classification": "non-value",
       "owner": "services lead",

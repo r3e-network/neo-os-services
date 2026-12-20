@@ -6,14 +6,25 @@ Solidity mirrors of the Neo N3 kernel for Neo X (EVM, chainId 47763). Compile wi
 `node deploy/evm/compile.mjs <Name>` (solc 0.8.35, evmVersion=paris); deploy records
 live in `build/<Name>.neox-mainnet.json`. Operations: `deploy/evm/RUNBOOK.md`.
 
+## E-VRF1 retirement in the source tree
+
+The previous dice contract and the wager-sending validation program were retired
+from this build on 2026-12-20. Do not accept new wagers through this integration.
+The last source snapshot is commit `1d35e27f4c448cc62f4aef604d3d78147eb61a7f`.
+The recorded ABI, deployment metadata and existing callback monitor remain
+available for reading historical activity and tracking outstanding requests.
+No transaction is part of this change. Removing local build inputs cannot stop a
+deployed, non-upgradeable contract. Its balance, pending requests and live state
+must be checked separately before any operator action.
+
 ## Deployed (Neo X mainnet — bytecode-frozen, no upgrade path)
 
-| Contract             | Address                                                             |
-| -------------------- | ------------------------------------------------------------------- |
-| `MorpheusOracleEVM`  | `0xeCFC1C652B5cCdBfe3E9314a83156787D92a3fD2`                        |
-| `MorpheusPriceFeed`  | `0x38DD6BCEBDD47f4234AE11760CEFB58f9ae6a3bB`                        |
-| `MiniAppDiceGameEVM` | `0xFA795F814d38F218153d21838360096f3F5cb774` (oracle app `dice`)    |
-| `MiniAppMessageEVM`  | `0xd1906192c2308ae416aCDa96238cA846EBB83f15` (oracle app `message`) |
+| Contract             | Address                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `MorpheusOracleEVM`  | `0xeCFC1C652B5cCdBfe3E9314a83156787D92a3fD2`                                                |
+| `MorpheusPriceFeed`  | `0x38DD6BCEBDD47f4234AE11760CEFB58f9ae6a3bB`                                                |
+| `MiniAppDiceGameEVM` | `0xFA795F814d38F218153d21838360096f3F5cb774` (historical `dice` deployment, retired source) |
+| `MiniAppMessageEVM`  | `0xd1906192c2308ae416aCDa96238cA846EBB83f15` (oracle app `message`)                         |
 
 These contracts have no proxy/update mechanism: fixes below require a fresh
 deployment + re-registration + consumer repoint.

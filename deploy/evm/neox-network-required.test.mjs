@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const TOOLS = [
   ['deploy.mjs', ['MorpheusOracleEVM']],
   ['oracle-admin.mjs', ['info']],
-  ['validate-dice.mjs', []],
   ['validate-http.mjs', []],
   ['validate-vrf.mjs', []],
   ['neox-fulfiller.mjs', []],

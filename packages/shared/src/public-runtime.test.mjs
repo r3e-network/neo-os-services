@@ -56,11 +56,12 @@ test('buildPublicRuntimeStatusSnapshot combines origin probes into an operationa
 });
 
 test('runtime health preserves network and boolean readiness from the probe alone', () => {
-  const snapshot = (body) => buildPublicRuntimeStatusSnapshot({
-    catalog: runtimeCatalog,
-    health: { ok: true, status: 200, body },
-    info: { ok: true, status: 200, body: { runtime: { network: 'mainnet', ready: true } } },
-  }).runtime;
+  const snapshot = (body) =>
+    buildPublicRuntimeStatusSnapshot({
+      catalog: runtimeCatalog,
+      health: { ok: true, status: 200, body },
+      info: { ok: true, status: 200, body: { runtime: { network: 'mainnet', ready: true } } },
+    }).runtime;
   const runtime = snapshot({ status: 'ok', network: ' Testnet ', ready: false });
   assert.equal(runtime.health.network, 'testnet');
   assert.equal(runtime.health.ready, false);
@@ -439,29 +440,57 @@ test('debt cannot be added through a policy edit', (t) => {
   f.save();
   red(f.run('--base', 'HEAD'), /debt/);
 });
-test('repository gate passes and prints the explicit dice debt', () => {
+// Historical metadata is kept only for the gate's rejection tests. The wager
+// contract and its driver are absent from the build, including shallow checkouts.
+const retiredDice = {
+  consumer: 'contracts-evm/MiniAppDiceGameEVM.sol',
+  classification: 'value-bearing-known-debt',
+  owner: 'services lead',
+  justification:
+    'Existing dice consumer stakes GAS and pays 5.7x on operator-predictable random.generate. The validation driver places those same wagers. This is value-bearing debt, not permission for a new integration; queued E-VRF1 must retire or replace it.',
+  inputs: {
+    'contracts-evm/MiniAppDiceGameEVM.sol': {
+      sha256: 'd379663d51c18c4b87fb5b15b4fc8cf3b32db37a49731fec81b2593f3aef910c',
+    },
+    'deploy/evm/validate-dice.mjs': {
+      sha256: '3ad6cc855a86c1d99ff35347b7d31c62fa2419c55f9d45f422147a4dc878a43d',
+    },
+  },
+  remediation: 'E-VRF1',
+  expires: '2026-11-30',
+};
+const retiredStub = '// E-VRF1 retired random.generate consumer. No executable code.';
+
+test('the active tree contains neither the old wager nor a policy exemption', () => {
   const r = spawnSync(process.execPath, [gate], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /value-bearing-known-debt.*MiniAppDiceGameEVM/);
-  assert.match(r.stdout, /2026-11-30.*E-VRF1/);
+  assert.doesNotMatch(r.stdout, /value-bearing-known-debt/);
+  const { reviews } = JSON.parse(readFileSync(resolve(repoRoot, policyPath)));
+  for (const rel of Object.keys(retiredDice.inputs)) {
+    assert.throws(() => readFileSync(resolve(repoRoot, rel)), { code: 'ENOENT' });
+    assert.equal(
+      reviews.some((r) => Object.hasOwn(r.inputs, rel)),
+      false
+    );
+  }
+  for (const name of ['abi', 'neox-mainnet']) {
+    const data = JSON.parse(
+      readFileSync(resolve(repoRoot, `contracts-evm/build/MiniAppDiceGameEVM.${name}.json`))
+    );
+    if (name === 'abi') assert.ok(Array.isArray(data) && data.length > 0);
+    else assert.equal(data.chainId, 47763);
+  }
 });
 
-test('planted compiled dice consumer is refused outside its exact debt inputs', (t) => {
+test('a new dice consumer is refused even under a different name', (t) => {
   const f = fixture(t);
-  // The retained Foundry reproduction executes this exact contract: a 1 GAS
-  // wager reaches random.generate and settles a 5.7 GAS winning callback.
-  f.put(
-    'contracts-evm/PlantedDice.sol',
-    readFileSync(resolve(repoRoot, 'contracts-evm/MiniAppDiceGameEVM.sol'), 'utf8')
-  );
+  f.put('contracts-evm/PlantedDice.sol', 'interface PlantedDice { /* random.generate */ }');
   red(f.run(), /unreviewed.*PlantedDice/);
 });
 function debtFixture(t) {
   const f = fixture(t);
-  const debt = JSON.parse(readFileSync(resolve(repoRoot, policyPath))).reviews.find(
-    (r) => r.classification === 'value-bearing-known-debt'
-  );
-  for (const p of Object.keys(debt.inputs)) f.put(p, readFileSync(resolve(repoRoot, p)));
+  const debt = structuredClone(retiredDice);
+  for (const p of Object.keys(debt.inputs)) f.put(p, retiredStub);
   f.policy.reviews.push(debt);
   f.save();
   f.git(
@@ -524,7 +553,8 @@ for (const [name, mutate, reason] of [
 }
 test('debt expires on the UTC boundary and cannot exceed 60 days', (t) => {
   const f = debtFixture(t);
-  assert.equal(f.at('2026-11-29').status, 0);
+  // Before expiry the exact-byte check must reject even an inert substitute.
+  red(f.at('2026-11-29'), /review hash mismatch/);
   red(f.at('2026-11-30'), /expired/);
   red(f.at('2026-12-01'), /expired/);
   red(f.at('2026-09-01'), /60 day horizon/);
@@ -565,7 +595,7 @@ test('debt can be removed but never reintroduced against the base', (t) => {
     '-qam',
     'test: remove debt'
   );
-  for (const p of Object.keys(debt.inputs)) f.put(p, readFileSync(resolve(repoRoot, p)));
+  for (const p of Object.keys(debt.inputs)) f.put(p, retiredStub);
   f.policy.reviews.push(debt);
   f.save();
   red(f.at('2026-10-06', '--base', 'HEAD'), /debt added since base/);
