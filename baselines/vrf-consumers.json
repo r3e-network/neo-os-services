@@ -339,7 +339,7 @@
           "sha256": "15c621ae049888cadfb3900f6916e39175036a40dfeb1835bbd5f98edb548e7a"
         },
         "scripts/check-rust-audit.test.mjs": {
-          "sha256": "03408334d6642d96c34db31c7bdde915c5e351c6a8ccf8b6369a37ac8a1b51f2"
+          "sha256": "2c10056feaf9e3f111f802a98b6574bcc4ab60e2276a97ee3c0342b66bfec45e"
         },
         "scripts/check-tracked-build-outputs.mjs": {
           "sha256": "090a8c39858eac9aacb2d66f2ef42a0a8806a4e5fb3e638b31c744a2517f26c0"
@@ -1743,13 +1743,13 @@
       "consumer": "dual-release-validator-351b-input",
       "classification": "non-value",
       "owner": "services lead",
-      "justification": "This exact 351b validator input binds the native cross-build source selector and required closure checks; it validates source and measurement prerequisites but does not draw VRF output, select an economic winner, award value or authorize settlement. Its bytes are bound to the exact 351b source review, full affected CI receipt and parent review at commit 351bda5. This exact-file classification does not authorize deployment, replace measured artifacts or public identity evidence, or exempt custody, transport security or downstream economic consumers. Price-plane validation update: both validator files are bound to independent seven-file source review of 3183f7315fdf652353ba4412f87052297e3a1648, review SHA256 20c0f4d144d0885e996c7ccfafca60ba357b044d49786d3e67f0e9f6d13e6e91. Exact reconstructed per-network map comparison remains required; this binding does not supply measurement evidence or authorize a live selector change.",
+      "justification": "This exact 351b validator input binds the native cross-build source selector and required closure checks; it validates source and measurement prerequisites but does not draw VRF output, select an economic winner, award value or authorize settlement. Its bytes are bound to the exact 351b source review, full affected CI receipt and parent review at commit 351bda5. This exact-file classification does not authorize deployment, replace measured artifacts or public identity evidence, or exempt custody, transport security or downstream economic consumers. Price-plane validation update: both validator files are bound to independent seven-file source review of 3183f7315fdf652353ba4412f87052297e3a1648, review SHA256 20c0f4d144d0885e996c7ccfafca60ba357b044d49786d3e67f0e9f6d13e6e91. Exact reconstructed per-network map comparison remains required; this binding does not supply measurement evidence or authorize a live selector change. Test fixture update after 36d990f: the historical reviews above describe the earlier bytes. Only dual_release_validation_test.py changes here. Its synthetic launcher state is local to the module under test so argparse can read the real interpreter flags. The incomplete-receipt case still requires a failing exit, complete=false and passed=false. The production validator is unchanged. This test-only review supplies no release receipt or deployment approval.",
       "inputs": {
         "scripts/lib/dual_release_validation.py": {
           "sha256": "ac361b4e6722e59936e24f1c7246103473fb86ce9d71c3e93b60b02ea2300dfb"
         },
         "scripts/lib/dual_release_validation_test.py": {
-          "sha256": "2117ac7cb1144602b363320674825c0f85674829f9b2bb13c61ebcc60fafe9e5"
+          "sha256": "6dd34f19db6c682bad4636e13491dba3a04d30cd4aacb239e322f8958abad130"
         }
       }
     },
@@ -2644,10 +2644,10 @@
       "justification": "Fixed-origin HTTP transport, static versioned SDK downloads, service links and local regression tests. Request paths and public metadata determine routing. The transport does not use a returned outcome for economic allocation.",
       "inputs": {
         "deploy/cloudflare/fura-proxy/worker.mjs": {
-          "sha256": "44c6792ad04e09ade9e88234a93c450bcb04c81d1460ec1cb419670e87338582"
+          "sha256": "91712d91350a97c8bf4a4960f65f5d18cd84e26a0d3a0c57d54180cc15cf91ce"
         },
         "deploy/cloudflare/fura-proxy/worker.test.mjs": {
-          "sha256": "4636522999185acc22dfcf91eca82e7283f39e49c80df95c3a7f1802f2e29f75"
+          "sha256": "d8003f518505a387b3a2c302292f10cfa0972a34da392d229048f8d7f839b5ee"
         },
         "deploy/cloudflare/lib/fixed-origin-proxy.mjs": {
           "sha256": "d96acedc82a11045e6a364c18fe8f9a3a09d596caf8ee1981992fc8fca36230b"

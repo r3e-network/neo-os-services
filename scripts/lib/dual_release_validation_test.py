@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -943,8 +944,13 @@ class Validation(unittest.TestCase):
             def __init__(self, root, base): pass
             def recheck(self): pass
             def receipt(self): return {'test_only': True}
-        with patch.dict(sys.modules, {'dual_release_execution': object()}), \
-             patch.object(gate.sys, 'flags', type('Flags', (), {'isolated': 1, 'no_site': 1})()), \
+        # Only the gate sees the synthetic launcher. argparse and the rest
+        # of the interpreter must keep the real, version-specific sys.flags.
+        launcher = SimpleNamespace(
+            modules={'dual_release_execution': object()},
+            flags=SimpleNamespace(isolated=1, no_site=1),
+        )
+        with patch.object(gate, 'sys', launcher), \
              patch.object(gate, 'Capture', FakeCapture), patch.object(gate, 'audit', return_value=([], [])), \
              patch.object(sys, 'argv', ['gate', '--base', 'a'*40]):
             from contextlib import redirect_stdout

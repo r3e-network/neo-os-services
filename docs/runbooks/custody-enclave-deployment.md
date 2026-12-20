@@ -193,10 +193,13 @@ scope/PCR admission must be activated only after both EIF measurements agree.
 Do not use zero PCRs, wildcard admission, or a mutable parent-supplied profile to
 break this dependency. Retained S3 Object Lock drill objects are not disposable.
 
-On the Nitro host (node present — it runs the host-side services):
+Build the dedicated custody EIF on the reviewed Nitro host. The durable
+coordinator supports TestNet only. Use a distinct release ID for each
+reviewed build.
 
 ```sh
-MORPHEUS_RELEASE=custody-$(date -u +%F) \
+MORPHEUS_NETWORK=testnet \
+  MORPHEUS_RELEASE=custody-$(date -u +%F.%H%M%S) \
   SIGNER_SERVICE_WORKLOAD_AUDIENCE=http://127.0.0.1:8789 \
   deploy/nitro/build-custody-eif.sh --verify-reproducible
 ```
@@ -211,17 +214,19 @@ requires rebuilding, remeasuring, and repinning the KMS policy. Adding it to the
 later `/provision` body would be too late: the signer fixes its authentication
 policy before it accepts that request.
 
-`--verify-reproducible` rebuilds the image with `--no-cache` and asserts identical
-PCRs — the authoritative reproducibility gate (equal PCRs ⇔ reproducible enclave;
-Docker image IDs are not a valid signal). The rebuild is uncached on purpose:
-BuildKit's layer cache is keyed on content rather than on the tag, so a second
-plain `docker build` replays the first build's layers byte-for-byte and the
-comparison can never fail. Expect a second full Rust compile. Both stages pull a
-resolved `@sha256` base, so that rebuild is the whole story — bumping a base digest
-is itself a re-measurement, not a routine dependency update. Omitting
-the flag still writes a manifest, but prints a warning first, because that PCR0
-is about to become a KMS key-policy condition nobody reproduced. The script
-refuses to write a manifest with empty PCRs either way.
+The build script runs a second Rust build with `--no-cache` by default.
+The explicit `--verify-reproducible` flag selects the same behavior. Compare
+PCR0, PCR1 and PCR2 from the two EIF builds. Stop if any value is missing or
+differs. Review the image digest and source commit each time a base changes.
+
+For publication, verify that `deploy/nitro/measurements/<release>.json` names
+`morpheus-custody`, `testnet` and the reviewed commit, and records
+`reproducible_verified: true`. Follow the
+[KMS publication procedure](../../deploy/nitro/kms/README.md#publishing-a-pin)
+to include the exported custody policy and its matching pin with the manifest.
+Remove only the corresponding `unpublished` entry. Run
+`npm run check:nitro-measurements` on the complete change before rollout.
+Keep the Oracle web verifier list scoped to `morpheus-oracle`.
 
 **Verify by hand:** read the manifest before committing it — release, network,
 git commit — and confirm the PCR0 matches what the KMS key policy pins. The

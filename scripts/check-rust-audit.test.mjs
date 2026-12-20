@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { validateReviewedUnmaintained } from './check-rust-audit.mjs';
+import { validateAuditReport, validateReviewedUnmaintained } from './check-rust-audit.mjs';
 
 const root = process.cwd();
 const checker = join(root, 'scripts', 'check-rust-audit.mjs');
@@ -44,9 +44,15 @@ test('audit gate rejects cargo audit advisory ignores', () => {
   assert.match(`${result.stdout}\n${result.stderr}`, /advisory ignore/);
 });
 
-test('audit gate accepts exactly the reviewed unmaintained warnings', () => {
-  const result = runWithReport({
-    database: { 'last-updated': new Date().toISOString() },
+const reviewedExpiry = Date.parse('2026-11-05T00:00:00Z');
+const expiryMessages = [
+  'reviewed unmaintained RUSTSEC-2024-0436 exception expired on 2026-11-05',
+  'reviewed unmaintained RUSTSEC-2021-0127 exception expired on 2026-11-05',
+];
+
+function reviewedReport(now) {
+  return {
+    database: { 'last-updated': new Date(now).toISOString() },
     vulnerabilities: { list: [] },
     warnings: {
       unmaintained: [
@@ -54,9 +60,33 @@ test('audit gate accepts exactly the reviewed unmaintained warnings', () => {
         { advisory: { id: 'RUSTSEC-2021-0127' } },
       ],
     },
-  });
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /2 reviewed unmaintained warnings/);
+  };
+}
+
+test('audit accepts exactly the two reviewed warnings before expiry', () => {
+  const now = reviewedExpiry - 1;
+  const result = validateAuditReport(reviewedReport(now), now);
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.unmaintainedCount, 2);
+});
+
+test('audit rejects both warnings at the UTC expiry boundary, even with fresh data', () => {
+  const result = validateAuditReport(reviewedReport(reviewedExpiry), reviewedExpiry);
+  assert.deepEqual(result.problems, expiryMessages);
+});
+
+test('audit CLI applies the current clock to both reviewed warnings', () => {
+  const started = Date.now();
+  const result = runWithReport(reviewedReport(started));
+  // The child can cross midnight between spawning and checking the report.
+  if (result.status === 0) {
+    assert.ok(started < reviewedExpiry, 'CLI accepted expired warnings');
+    assert.match(result.stdout, /2 reviewed unmaintained warnings/);
+  } else {
+    assert.equal(result.status, 1);
+    assert.ok(Date.now() >= reviewedExpiry, 'CLI rejected valid warnings');
+    for (const message of expiryMessages) assert.ok(result.stderr.includes(message), result.stderr);
+  }
 });
 
 test('audit gate rejects a project cargo audit configuration', () => {

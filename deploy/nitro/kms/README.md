@@ -25,6 +25,9 @@ version control**, and `scripts/check-nitro-measurements.mjs` asserts that its
 
 ### `attestation-pins.json`
 
+The example illustrates the file format. Check the
+[current index](attestation-pins.json) for published releases.
+
 ```jsonc
 {
   "required_app_ids": ["morpheus-oracle", "morpheus-custody"],
@@ -89,7 +92,8 @@ Publish, then activate — never the reverse:
 2. Commit the updated key policy export and the `pins` entry in the same change,
    so the new PCR0 is readable before it is live.
 3. Roll the KMS condition and the running enclave.
-4. Move the verifier pin (`apps/web/lib/nitro-measurements.ts`) last.
+4. For Oracle, move the web verifier pin (`apps/web/lib/nitro-measurements.ts`)
+   last. For custody, follow the [custody attestation check](../../../docs/runbooks/custody-enclave-deployment.md#attestation-check-what-a-remote-verifier-does).
 
 A client that sees step 1-2 land can distinguish a legitimate upgrade from a key
 substitution. A client that only sees step 3 cannot.
