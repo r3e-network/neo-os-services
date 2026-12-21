@@ -90,6 +90,7 @@ const clientUrl = 'https://fura.neoos.network/sdk/python/1.0/neoos_fura.py';
 for (const [version, size, expected] of [
   ['1.0', 6520, '662b8b5ff1dc1dfde1fd13c5c02e27dd2063354a701f6b653f88a44f5781707b'],
   ['1.1', 7553, 'cc9a3b526a4868e8fb396a0f760e69b69f0d7cb938e4756a89c599f20787e5e7'],
+  ['1.3', 9007, '366eab511744576a80e3e558df28625b373134f59cc1f6c5a3b324b963a7998b'],
   ['1.2', 7709, '37642da58b860d9ebc70a9d75b70a677ab3762a850d63335a2fa5d51ceee66a5'],
 ]) {
   test(
