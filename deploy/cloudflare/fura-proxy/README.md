@@ -4,13 +4,13 @@ Download [neoos_fura.py 1.2](https://fura.neoos.network/sdk/python/1.2/neoos_fur
 
 ```sh
 echo '37642da58b860d9ebc70a9d75b70a677ab3762a850d63335a2fa5d51ceee66a5  neoos_fura.py' | shasum -a 256 -c -
-python3 neoos_fura.py mainnet status
-python3 neoos_fura.py --surface indexer testnet blocks --limit 1
 python3 neoos_fura.py --surface api mainnet status
 python3 neoos_fura.py --surface api testnet blocks --limit 5 --cursor ""
 ```
 
-The client identifies itself as `NeoOS-Fura-Python/1.2`. Set `--surface api` or use `FuraClient("mainnet", surface="api")` for public reads at `https://api.n3index.dev/indexer/v1/networks/{network}`. The default remains `fura`. The client never changes endpoints or retries a 403. Inspect `data.ready` and freshness separately from the HTTP status. Edge rules still apply to the download and API calls.
+These commands use the documented public API at `https://api.n3index.dev/indexer/v1/networks/{network}`. In Python, pass `surface="api"` to `FuraClient`. Check `data.ready` and freshness separately from the HTTP status.
+
+To check a specific service explicitly, select `--surface fura` or `--surface indexer`. The default remains `fura`. The client identifies itself as `NeoOS-Fura-Python/1.2`. It never changes endpoints or retries a 403. For an unexpected rejection, record the UTC time, public URL, response code and CF-Ray or request ID if present. Exclude cookies and authorization headers from the report.
 
 The [1.0](https://fura.neoos.network/sdk/python/1.0/neoos_fura.py) and [1.1](https://fura.neoos.network/sdk/python/1.1/neoos_fura.py) downloads are unchanged. Version 1.2 keeps the cursor, block order and network checks introduced in 1.1.
 
