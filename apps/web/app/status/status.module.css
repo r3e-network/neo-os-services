@@ -42,7 +42,7 @@
   border: 1px solid var(--border-dim);
   background: var(--bg-card);
   border-radius: 20px;
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--ns-shadow-xs);
 }
 .summary {
   display: grid;
@@ -51,6 +51,35 @@
   padding: 24px 30px;
   gap: 22px;
   margin-bottom: 22px;
+}
+.inspect {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  color: #5342bd;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.row:focus {
+  outline: 2px solid #5342bd;
+  outline-offset: -4px;
+}
+.row:is([data-status='degraded'], [data-status='down']) .icon {
+  color: #895000;
+  background: #fff3d9;
+}
+.row[data-status='down'] .icon {
+  color: #ab233a;
+  background: #ffedef;
+}
+.latencyLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .summary h2 {
   font-size: clamp(1.12rem, 2.4vw, 1.42rem);
@@ -213,7 +242,8 @@
 .text a,
 .text summary,
 .links a {
-  font-size: 0.83rem;
+  min-height: 44px;
+  font-size: 0.875rem;
   line-height: 1.65;
   color: #5342bd;
   font-weight: 600;
@@ -283,7 +313,8 @@
   }
   .summary {
     padding: 18px 15px;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 14px;
     margin-bottom: 16px;
   }
@@ -351,7 +382,7 @@
   border-radius: 7px;
   font-size: 0.78rem;
   margin-top: 0;
-  min-height: 32px;
+  min-height: 44px;
   padding: 4px 10px;
   color: var(--ink);
   background: var(--tint);
@@ -372,7 +403,7 @@
     overflow-wrap: anywhere;
   }
   .row[data-service='runtime'] summary {
-    line-height: 40px;
+    line-height: 44px;
   }
   .row[data-service='runtime'] details[open] {
     padding: 0 12px 12px;
@@ -384,10 +415,10 @@
     grid-row: 3;
   }
   .breakdown a {
-    flex: 1;
+    flex: 1 1 5rem;
     justify-content: center;
     padding-inline: 4px;
-    min-height: 40px;
+    min-height: 44px;
     white-space: nowrap;
   }
   .row[data-service='feeds'] .breakdown + a {

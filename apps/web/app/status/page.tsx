@@ -68,6 +68,11 @@ function StatusMonitor({ network }: { network: NetworkKey }) {
         ? 'checking'
         : 'operational';
   const healthy = count('operational');
+  // Keep the rows in their normal order, even when a background check completes.
+  const priority =
+    overall === 'down' || overall === 'degraded'
+      ? checks[results.findIndex((result) => result.status === overall)]
+      : undefined;
   const affected = retrying || (pending ? 0 : results.length - healthy);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement | null>(null);
@@ -117,6 +122,11 @@ function StatusMonitor({ network }: { network: NetworkKey }) {
               </span>
             )}
           </p>
+          {priority && (
+            <a className={styles.inspect} href={`#service-${priority.key}`}>
+              Check {priority.name} <span aria-hidden="true">↓</span>
+            </a>
+          )}
         </div>
         <div className={styles.actions}>
           {affected > 0 && affected < results.length && (
@@ -154,12 +164,20 @@ function StatusMonitor({ network }: { network: NetworkKey }) {
           const Icon = icons[key];
           const { status, notes, detail, latency, feeds } = results[i];
           return (
-            <article key={key} className={styles.row} data-service={key} data-status={status}>
+            <article
+              key={key}
+              id={`service-${key}`}
+              tabIndex={-1}
+              aria-labelledby={`service-name-${key}`}
+              className={styles.row}
+              data-service={key}
+              data-status={status}
+            >
               <span className={styles.icon}>
                 <Icon size={20} aria-hidden="true" />
               </span>
               <div className={styles.text}>
-                <h3>{name}</h3>
+                <h3 id={`service-name-${key}`}>{name}</h3>
                 {feeds || (key === 'feeds' && status === 'checking') ? (
                   <div
                     className={styles.breakdown}
@@ -204,6 +222,7 @@ function StatusMonitor({ network }: { network: NetworkKey }) {
                 )}
               </div>
               <span className={styles.latency}>
+                <span className={styles.latencyLabel}>Response time </span>
                 {latency !== undefined ? latency + ' ms' : '—'}
               </span>
               <span className={styles.badge + ' ' + styles[status]}>{labels[status]}</span>
@@ -233,7 +252,7 @@ export default function StatusPage() {
       <header className={styles.header}>
         <h1>System status</h1>
         <span>
-          <Activity size={16} /> Auto-refresh every 30 seconds
+          <Activity size={16} /> Auto-refresh every {STATUS_INTERVAL / 1000} seconds
         </span>
       </header>
       <NetworkView view={StatusMonitor} />

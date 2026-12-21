@@ -54,6 +54,10 @@ describe('workbench home', () => {
         await HomePage({ searchParams: Promise.resolve({ workflow }) })
       );
       expect(html).toContain('aria-label="' + label + ' workspace"');
+      const picker = html.match(/<select[^>]*>(.*?)<\/select>/)?.[1] ?? '';
+      expect(picker.match(/<option /g)).toHaveLength(6);
+      expect(picker.match(/selected=""/g)).toHaveLength(1);
+      expect(picker).toContain('selected="">' + label + '</option>');
       expect(html).toMatch(new RegExp('<a[^>]*href="#oracle-workbench"[^>]*>\\s*' + action));
       expect(html).toMatch(/<section[^>]*id="oracle-workbench"[^>]*tabindex="-1"/i);
     }

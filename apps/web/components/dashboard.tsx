@@ -151,6 +151,13 @@ export function Dashboard({ network }: { network: NetworkKey }) {
   function clearPackageOutput() {
     if (packageVisible.current) setOutput('');
   }
+  function selectWorkflow(id: string) {
+    const next = WORKFLOW_TABS.find((tab) => tab.id === id);
+    if (!next || next.id === activeTab) return;
+    clearPackageOutput();
+    window.history.replaceState(null, '', workflowUrl(window.location.href, next.id));
+  }
+
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -176,6 +183,16 @@ export function Dashboard({ network }: { network: NetworkKey }) {
   return (
     <div className="dashboard-shell fade-in" data-workflow={activeTab}>
       <aside className="dashboard-sidebar" aria-label="Workbench workflows">
+        <label className="dashboard-workflow-picker">
+          Workflow
+          <select value={activeTab} onChange={(event) => selectWorkflow(event.target.value)}>
+            {WORKFLOW_TABS.map((tab) => (
+              <option key={tab.id} value={tab.id}>
+                {tab.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="dashboard-sidebar-header">
           <strong>Workflows</strong>
         </div>
@@ -189,16 +206,7 @@ export function Dashboard({ network }: { network: NetworkKey }) {
                 type="button"
                 className={`dashboard-tab-button${isActive ? ' dashboard-tab-button--active' : ''}`}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => {
-                  if (!isActive) {
-                    clearPackageOutput();
-                    window.history.replaceState(
-                      null,
-                      '',
-                      workflowUrl(window.location.href, tab.id)
-                    );
-                  }
-                }}
+                onClick={() => selectWorkflow(tab.id)}
               >
                 <Icon size={17} />
                 <span>

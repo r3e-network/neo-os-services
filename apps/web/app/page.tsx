@@ -1,15 +1,15 @@
 import Link from 'next/link';
-import { Activity, ArrowRight, BookOpen, CheckCircle2, KeyRound, Rocket } from 'lucide-react';
+import { Activity, ArrowRight, BookOpen, KeyRound, Rocket } from 'lucide-react';
 
 import { Dashboard, WorkbenchLink } from '@/components/dashboard';
 import { ContractAddress } from '@/components/ui/ContractAddress';
 import { getSelectedNetwork, getSelectedNetworkKey } from '@/lib/networks';
 
 const validationItems = [
-  'Local encryption before payload submission',
-  'On-chain Oracle.request package generation',
-  'NEP-21 wallet submission after network verification',
-  'Callback readback and verifier templates',
+  'Encrypt sensitive fields locally.',
+  'Generate an Oracle.request package.',
+  'Verify the network and submit with a NEP-21 wallet.',
+  'Check the callback with a verifier template.',
 ];
 
 type HomePageProps = {
@@ -47,8 +47,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
                 <h1>NeoOS Oracle Workbench</h1>
               </div>
               <p>
-                Prepare oracle requests, build private compute payloads and explore price feeds on
-                Neo N3.
+                Create a request for your Neo N3 contract, run a private computation or look up a
+                price feed.
               </p>
               <nav className="workbench-hero-actions" aria-label="Primary workbench actions">
                 <WorkbenchLink />
@@ -83,14 +83,11 @@ export default async function HomePage({ searchParams }: HomePageProps) {
               </div>
               <details className="workbench-reference-details">
                 <summary>Deployment reference</summary>
-                <div className="workbench-validation-list">
+                <ol className="workbench-validation-list">
                   {validationItems.map((item) => (
-                    <div key={item} className="workbench-validation-row">
-                      <CheckCircle2 size={16} />
-                      <span>{item}</span>
-                    </div>
+                    <li key={item}>{item}</li>
                   ))}
-                </div>
+                </ol>
                 <Link href={`/docs/networks${networkQuery}`} prefetch={false}>
                   Networks &amp; Contracts <ArrowRight size={14} aria-hidden />
                 </Link>

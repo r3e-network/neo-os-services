@@ -11,9 +11,9 @@ const networks = [
   { key: 'testnet' as const, label: 'Testnet', color: 'var(--warning)' },
 ];
 
-type Props = { selectedKey: NetworkKey; onSelect?: () => void };
+type Props = { selectedKey: NetworkKey; onSelect?: () => void; onOpen?: () => void };
 
-export function NetworkSelector({ selectedKey, onSelect }: Props) {
+export function NetworkSelector({ selectedKey, onSelect, onOpen }: Props) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -31,6 +31,7 @@ export function NetworkSelector({ selectedKey, onSelect }: Props) {
 
   const handleNetworkSelect = (key: NetworkKey) => {
     setIsOpen(false);
+    dropdownRef.current?.querySelector('button')?.focus();
     onSelect?.();
     const change = networkChange(window.location.href, key);
     if (!change) return;
@@ -45,7 +46,12 @@ export function NetworkSelector({ selectedKey, onSelect }: Props) {
   return (
     <div
       ref={dropdownRef}
-      style={{ position: 'relative' }}
+      className="network-picker"
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          setIsOpen(false);
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && isOpen) {
           setIsOpen(false);
@@ -56,7 +62,11 @@ export function NetworkSelector({ selectedKey, onSelect }: Props) {
       <button
         type="button"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen(!isOpen)}
+        aria-label={`Network: ${selectedNetwork?.label ?? selectedKey}`}
+        onClick={() => {
+          if (!isOpen) onOpen?.();
+          setIsOpen(!isOpen);
+        }}
         style={{
           display: 'inline-flex',
           minHeight: 44,
@@ -96,9 +106,10 @@ export function NetworkSelector({ selectedKey, onSelect }: Props) {
             background: 'var(--bg-card)',
             border: '1px solid var(--border-dim)',
             borderRadius: '12px',
-            minWidth: '204px',
+            width: 'min(14rem, calc(100vw - 2rem))',
             zIndex: 1000,
-            overflow: 'hidden',
+            maxHeight: 'calc(100dvh - 80px)',
+            overflowY: 'auto',
             boxShadow: 'var(--ns-shadow-lg)',
           }}
         >
